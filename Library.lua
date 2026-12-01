@@ -291,17 +291,6 @@ local Library = {
         BackgroundImage = ""
     },
 
-    --// Glass \\--
-    -- Update gaya kaca FALLENS_Ui: meniru window pada simulasi HTML
-    -- (Kaca jernih / Kaca Buram / Kaca Lensa). Lihat Library:SetGlassStyle.
-    Glass = {
-        Enabled = true, -- false / gaya "Original" = tampilan asli Obsidian
-        Style = "Lensa", -- "Original" | "Kaca" | "Buram" | "Lensa" (alias Inggris diterima)
-        Tint = 12, -- 0..40 (persen), seperti slider "Kepekatan tint" di simulasi HTML
-        Shine = true, -- kilau diagonal (Kaca) + specular mengikuti kursor (Lensa)
-        Bloom = true, -- bayangan lembut mengelilingi window
-    },
-
     --// Registry \\--
     Registry = {},
     Scales = {},
@@ -313,6 +302,7 @@ local Library = {
 
     --// Image Manager \\--
     ImageManager = CustomImageManager,
+    MaxSpriteIconSize = 24,
 
     --// Misc \\--
     Notify = nil, Toggle = nil -- we love luau lsp
@@ -405,8 +395,6 @@ local Templates = {
         GlobalSearch = false,
 
         CornerRadius = 4,
-        -- Glass = "Lensa", -- gaya kaca window: "Kaca" | "Buram" | "Lensa" | "Original"/false
-        -- (bisa juga table: Glass = { Style = "Lensa", Tint = 12, Shine = true, Bloom = true })
         NotifySide = "Right",
         ShowCustomCursor = true,
 
@@ -423,6 +411,11 @@ local Templates = {
         DisableCompactingSnap = false,
         SidebarCompacted = false,
         MinContainerWidth = 256,
+
+        --// Responsive \\--
+        ResponsiveLayout = true,
+        CompactBreakpoint = 640,
+        SingleColumnBreakpoint = 540,
 
         --// Snapping \\--
         MinSidebarWidth = 128,
@@ -451,9 +444,13 @@ local Templates = {
             Gap = 0,
             Padding = 0,
             CornerRadius = 0,
-            Indicator = false,
-            IndicatorWidth = 2,
-            IndicatorHeight = 20,
+            Indicator = true,
+            IndicatorOffset = 2,
+            IndicatorWidth = 3,
+            IndicatorHeight = 22,
+            HighlightInsetX = 6,
+            HighlightInsetY = 5,
+            HighlightCornerRadius = 6,
         },
     },
     Groupbox = {
@@ -565,7 +562,6 @@ local Templates = {
         DragSelect = false,
         MaxVisibleDropdownItems = 8,
         KeepDisabledValuePosition = false,
-        AutoWidth = false,
 
         Callback = function() end,
         Changed = function() end,
@@ -686,11 +682,6 @@ local function GetSchemeValue(Index)
     return Library.Scheme[Index]
 end
 
-local function GetTextStrokeColor(): Color3
-    local Color = Library.Scheme.FontColor
-    return (Color.R * 0.299 + Color.G * 0.587 + Color.B * 0.114) > 0.5 and Library.Scheme.DarkColor or Library.Scheme.WhiteColor
-end
-
 --// Basic Functions \\--
 local function WaitForEvent(Event, Timeout, Condition)
     local Bindable = Instance.new("BindableEvent")
@@ -760,14 +751,6 @@ local function IsSequentialArray(Table: { [any]: any })
     return true
 end
 
-local function IsDropdownDivider(Value: any): boolean
-    return typeof(Value) == "table" and Value.DropdownDivider == true
-end
-
-function Library:DropdownDivider(Title: string?)
-    return { DropdownDivider = true, Title = Title }
-end
-
 local function StopTween(Tween: TweenBase, Destroy: boolean?)
     if not Tween then
         return
@@ -796,19 +779,6 @@ local function Round(Value, Rounding)
 end
 
 --// Fuzzy Search \\--
-local function LowerText(Text: string): string
-    return (Text:lower():gsub("[\195\206\208][\128-\191]", function(Char)
-        local Code = utf8.codepoint(Char)
-        if (Code >= 0xC0 and Code <= 0xDE and Code ~= 0xD7) or (Code >= 0x391 and Code <= 0x3AB) or (Code >= 0x410 and Code <= 0x42F) then
-            return utf8.char(Code + 32)
-        elseif Code >= 0x400 and Code <= 0x40F then
-            return utf8.char(Code + 80)
-        end
-
-        return Char
-    end))
-end
-
 local function FuzzyScore(Text: string, Search: string): (boolean, number)
     if Search == "" then
         return true, 0
@@ -827,11 +797,7 @@ local function FuzzyScore(Text: string, Search: string): (boolean, number)
     end
 
     --// Fallback: fuzzy, in-order, non-consecutive character matching \\--
-    local TextChars, SearchChars = {}, {}
-    for Char in Text:gmatch(utf8.charpattern) do table.insert(TextChars, Char) end
-    for Char in Search:gmatch(utf8.charpattern) do table.insert(SearchChars, Char) end
-
-    local TextLen, SearchLen = #TextChars, #SearchChars
+    local TextLen, SearchLen = Text:len(), Search:len()
     if SearchLen > TextLen then
         return false, 0
     end
@@ -846,8 +812,8 @@ local function FuzzyScore(Text: string, Search: string): (boolean, number)
             break
         end
 
-        if TextChars[TextIdx] == SearchChars[SearchIdx] then
-            local PrevChar = TextIdx > 1 and TextChars[TextIdx - 1] or ""
+        if Text:sub(TextIdx, TextIdx) == Search:sub(SearchIdx, SearchIdx) then
+            local PrevChar = TextIdx > 1 and Text:sub(TextIdx - 1, TextIdx - 1) or ""
             local AtBoundary = TextIdx == 1 or PrevChar:match("[%s%p_]") ~= nil
 
             RunLength = (LastMatchIdx == TextIdx - 1) and (RunLength + 1) or 1
@@ -875,7 +841,7 @@ local function TryFuzzyMatch(Text: any, Search: string): (boolean, number)
         return false, 0
     end
 
-    return FuzzyScore(LowerText(Text), Search)
+    return FuzzyScore(Text:lower(), Search)
 end
 
 local function FuzzyMatchScore(Text: any, Search: string): number
@@ -883,7 +849,7 @@ local function FuzzyMatchScore(Text: any, Search: string): number
         return 0
     end
 
-    local Normalized = NormalizeSearch(LowerText(Text))
+    local Normalized = NormalizeSearch(Text:lower())
     local Matched, Score = FuzzyScore(Normalized, Search)
     if not Matched then
         return 0
@@ -921,10 +887,6 @@ local function MatchesSearch(ElementInfo, Search: string, ForceMatch: boolean?):
             Checked += 1
             if Checked > 200 then
                 break
-            end
-
-            if IsDropdownDivider(Value) then
-                continue
             end
 
             if TryFuzzyMatch(Value, Search) or (typeof(Value) ~= "string" and TryFuzzyMatch(tostring(Value), Search)) then
@@ -965,110 +927,7 @@ local function GetTeams()
     return TeamList
 end
 
---// Deferred Layout \\--
-local QueuedResizes = {}
-local ResizeFlushQueued = false
-local SearchUpdateQueued = false
-local DependencyUpdateQueued = false
-
-local function IsTabShown(Tab): boolean
-    if Tab.ParentTab then
-        return Tab.ParentTab.ActiveSubTab == Tab and Library.ActiveTab == Tab.ParentTab
-    end
-
-    return Library.ActiveTab == Tab
-end
-
-local function FlushResizes()
-    ResizeFlushQueued = false
-
-    local Boxes = QueuedResizes
-    QueuedResizes = {}
-
-    if Library.Unloaded then
-        return
-    end
-
-    for Box in Boxes do
-        if not Box.Destroyed then
-            Box:Resize()
-        end
-    end
-end
-
-local function QueueResize(Box)
-    if not Box or Box.Destroyed or not Box.Resize then
-        return
-    end
-
-    local Tab = Box.Tab
-    if not Box.PoppedOut and typeof(Tab) == "table" and Tab.Groupboxes and not IsTabShown(Tab) then
-        Tab.DirtyBoxes = Tab.DirtyBoxes or {}
-        Tab.DirtyBoxes[Box] = true
-        return
-    end
-
-    QueuedResizes[Box] = true
-    if ResizeFlushQueued then
-        return
-    end
-
-    ResizeFlushQueued = true
-    task.defer(FlushResizes)
-end
-
-local function FlushTabLayout(Tab)
-    if not Tab then
-        return
-    end
-
-    local Boxes = Tab.DirtyBoxes
-    if Boxes then
-        Tab.DirtyBoxes = nil
-
-        for Box in Boxes do
-            if not Box.Destroyed then
-                Box:Resize(true)
-            end
-        end
-    end
-
-    if Tab.ActiveSubTab then
-        FlushTabLayout(Tab.ActiveSubTab)
-    end
-end
-
-local function QueueSearchUpdate()
-    if SearchUpdateQueued then
-        return
-    end
-
-    SearchUpdateQueued = true
-    task.defer(function()
-        SearchUpdateQueued = false
-
-        if Library.Searching and not Library.Unloaded then
-            Library:UpdateSearch(Library.SearchText)
-        end
-    end)
-end
-
-function Library:UpdateDependencyBoxes(Immediate: boolean?)
-    if not Immediate then
-        if DependencyUpdateQueued then
-            return
-        end
-
-        DependencyUpdateQueued = true
-        task.defer(Library.UpdateDependencyBoxes, Library, true)
-        return
-    end
-
-    DependencyUpdateQueued = false
-    if Library.Unloaded then
-        return
-    end
-
+function Library:UpdateDependencyBoxes()
     for _, Depbox in Library.DependencyBoxes do
         Depbox:Update(true)
     end
@@ -1343,7 +1202,7 @@ local function ApplySearchToTab(Tab, Search)
 
         --// Update Groupbox Size and Visibility if found any element
         if VisibleElements > 0 then
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             HasVisible = true
         end
         Groupbox.BoxHolder.Visible = VisibleElements > 0
@@ -1476,7 +1335,7 @@ local function ResetTab(Tab)
             RestoreDepbox(Depbox)
         end
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
         Groupbox.BoxHolder.Visible = Groupbox.Visible ~= false
         SyncPopOutVisibility(Groupbox)
     end
@@ -1512,7 +1371,7 @@ function Library:UpdateSearch(SearchText)
 
     local TabsToSearch = {}
     for _, Tab in Library.Tabs do
-        if typeof(Tab) == "table" and not Tab.IsKeyTab and not Tab.IsCustomTab and not Tab.HasSubTabs then
+        if typeof(Tab) == "table" and not Tab.IsKeyTab and not Tab.IsCustomTab then
             table.insert(TabsToSearch, Tab)
         end
     end
@@ -1521,7 +1380,7 @@ function Library:UpdateSearch(SearchText)
         ResetTab(Tab)
     end
 
-    local Search = NormalizeSearch(LowerText(SearchText))
+    local Search = NormalizeSearch(SearchText:lower())
     if Trim(Search) == "" then
         Library.Searching = false
         Library.LastSearchTab = nil
@@ -1539,7 +1398,6 @@ function Library:UpdateSearch(SearchText)
     local BestScore = -1
     local ActiveScore = -1
     local ActiveHasVisible = false
-    local CurrentTab = Library.ActiveTab and (Library.ActiveTab.ActiveSubTab or Library.ActiveTab)
 
     for _, Tab in TabsToSearch do
         local HasVisible, Score = ApplySearchToTab(Tab, Search)
@@ -1547,7 +1405,7 @@ function Library:UpdateSearch(SearchText)
             continue
         end
 
-        if Tab == CurrentTab then
+        if Tab == Library.ActiveTab then
             ActiveHasVisible = true
             ActiveScore = Score
         end
@@ -1575,8 +1433,7 @@ function Library:UpdateSearch(SearchText)
                 return
             end
 
-            local Current = Library.ActiveTab and (Library.ActiveTab.ActiveSubTab or Library.ActiveTab)
-            if Current ~= BestTab then
+            if Library.ActiveTab ~= BestTab then
                 BestTab:Show()
             elseif Library.ActiveTab then
                 Library.ActiveTab:RefreshSides()
@@ -1604,13 +1461,6 @@ function Library:UpdateColorsUsingRegistry()
                 Instance[Property] = SchemeValue or Index()
             end
         end
-    end
-
-    --// Glass \\--
-    -- Re-pin border putih & alpha kaca setelah tema diganti (Scheme bisa diganti penuh
-    -- oleh ThemeManager, jadi RefreshGlass harus berjalan setelah registry di-update).
-    if Library.Glass and Library.Glass.Enabled then
-        Library:RefreshGlass()
     end
 end
 
@@ -1731,235 +1581,11 @@ function Library:Validate(Table: { [string]: any }, Template: { [string]: any })
     return Table
 end
 
---// Glass Style \\--
--- Pemetaan alpha tiap lapis, meniru buildVars() pada simulasi HTML FALLENS_Ui:
---   BackgroundColor -> lapis window (--w-bg / --sb-bg)
---   MainColor       -> lapis panel  (--gp-bg / --el-bg)
---   OutlineColor    -> garis pemisah (--divider); untuk UIStroke -> tepi (--w-bd)
-local GlassStyleAliases = {
-    ["original"] = "Original",
-    ["asli"] = "Original",
-    ["default"] = "Original",
-    ["none"] = "Original",
-    ["off"] = "Original",
-    ["kaca"] = "Kaca",
-    ["glass"] = "Kaca",
-    ["clear"] = "Kaca",
-    ["buram"] = "Buram",
-    ["frosted"] = "Buram",
-    ["frost"] = "Buram",
-    ["lensa"] = "Lensa",
-    ["lens"] = "Lensa",
-    ["liquid"] = "Lensa",
-    ["liquidglass"] = "Lensa",
-}
-
-local GlassStyles = {
-    Kaca = {
-        WindowAlpha = function(Tint)
-            return 0.06 + Tint * 0.55
-        end,
-        PanelAlpha = function(Tint)
-            return 0.045 + Tint * 0.45
-        end,
-        DividerAlpha = 0.16,
-        StrokeAlpha = 0.22,
-        TopEdgeAlpha = 0.30,
-        ShineAlpha = 0.13,
-        SpecularAlpha = 0,
-        Rim = false,
-        BloomAlpha = 0.42,
-    },
-    Buram = {
-        WindowAlpha = function(Tint)
-            return 0.32 + Tint * 1.3
-        end,
-        PanelAlpha = function(Tint)
-            return 0.28 + Tint * 1.25
-        end,
-        DividerAlpha = 0.13,
-        StrokeAlpha = 0.15,
-        TopEdgeAlpha = 0.10,
-        ShineAlpha = 0,
-        SpecularAlpha = 0,
-        Rim = false,
-        BloomAlpha = 0.46,
-    },
-    Lensa = {
-        WindowAlpha = function(Tint)
-            return 0.07 + Tint * 0.6
-        end,
-        PanelAlpha = function(Tint)
-            return 0.07 + Tint * 0.55
-        end,
-        DividerAlpha = 0.18,
-        StrokeAlpha = 0.25,
-        TopEdgeAlpha = 0.32,
-        ShineAlpha = 0,
-        SpecularAlpha = 0.09,
-        Rim = true,
-        BloomAlpha = 0.45,
-    },
-}
-
-local function NormalizeGlassStyle(Style)
-    if typeof(Style) ~= "string" then
-        return "Original"
-    end
-
-    return GlassStyleAliases[string.lower(Style)] or "Original"
-end
-
-local function GetGlassStyle()
-    if not (Library.Glass and Library.Glass.Enabled) then
-        return nil
-    end
-
-    return GlassStyles[Library.Glass.Style]
-end
-
-local function GetGlassTint(): number
-    return math.clamp(tonumber(Library.Glass.Tint) or 12, 0, 40) / 100
-end
-
--- Transparansi per lapis (0 = solid); semuanya 0 saat gaya "Original".
-local function GlassWindowAlpha(): number
-    local Style = GetGlassStyle()
-    return if Style then 1 - Style.WindowAlpha(GetGlassTint()) else 0
-end
-
-local function GlassPanelAlpha(): number
-    local Style = GetGlassStyle()
-    return if Style then 1 - Style.PanelAlpha(GetGlassTint()) else 0
-end
-
-local function GlassDividerAlpha(): number
-    local Style = GetGlassStyle()
-    return if Style then 1 - Style.DividerAlpha else 0
-end
-
-local function GlassStrokeAlpha(): number
-    local Style = GetGlassStyle()
-    return if Style then 1 - Style.StrokeAlpha else 0
-end
-
--- Dipakai kode komponen (toggle/button/dropdown) agar pergantian state
--- tidak menimpa alpha kaca yang sedang aktif.
-local function GlassSafeTransparency(Instance: Instance, Property: string): number
-    local Props = Library.Registry[Instance]
-    local Value = Props and Props[Property]
-
-    if typeof(Value) == "function" then
-        return Value()
-    end
-
-    if not GetGlassStyle() then
-        return 0
-    end
-
-    -- Fallback untuk instance yang belum diregistrasi glass (mis. stroke dengan alpha awal != 0)
-    if Instance:IsA("UIStroke") then
-        return GlassStrokeAlpha()
-    elseif Instance:IsA("GuiObject") and Property == "BackgroundTransparency" then
-        local Key = Props and Props.BackgroundColor3
-
-        if Key == "MainColor" then
-            return GlassPanelAlpha()
-        elseif Key == "OutlineColor" then
-            return GlassDividerAlpha()
-        end
-
-        return GlassWindowAlpha()
-    end
-
-    return 0
-end
-
--- Instance yang transparansinya diatur oleh glass (weak-key agar ikut ter-GC).
-local GlassTouched = setmetatable({}, { __mode = "k" })
-
--- Instance ber-schema-fungsi (mis. MainFrame/Container) dicatat saat kreasi,
--- agar tetap bisa diaktifkan kaca-nya lewat SetGlassStyle SETELAH window dibuat.
--- (Knob Ball toggle yang registry-nya diganti jadi fungsi belakangan tidak ikut
--- tercatat, jadi tetap solid seperti knob putih di simulasi HTML.)
-local GlassFunctionMapped = setmetatable({}, { __mode = "k" })
-
--- Mendaftarkan fungsi transparansi kaca pada properti registry instance.
--- AllowMappedFunctions hanya dipakai saat pembuatan: instance dengan
--- BackgroundColor3 berupa fungsi (mis. MainFrame/Container) dianggap lapis window.
-local function GlassProcessInstance(Instance: Instance, Props: { [string]: any }?, AllowMappedFunctions: boolean?)
-    if not Props then
-        return
-    end
-
-    if
-        AllowMappedFunctions == true
-        and Instance:IsA("GuiObject")
-        and typeof(Props.BackgroundColor3) == "function"
-        and Instance.BackgroundTransparency == 0
-    then
-        GlassFunctionMapped[Instance] = true
-    end
-
-    if not (Library.Glass and Library.Glass.Enabled) then
-        return
-    end
-
-    local Style = GetGlassStyle()
-    if not Style then
-        return
-    end
-
-    if Instance:IsA("UIStroke") then
-        if Props.Color == "OutlineColor" and Instance.Transparency == 0 then
-            Props.Transparency = GlassStrokeAlpha
-            Instance.Transparency = GlassStrokeAlpha()
-            GlassTouched[Instance] = true
-        end
-    elseif Instance:IsA("GuiObject") then
-        local Key = Props.BackgroundColor3
-        local Alpha = nil
-
-        if Key == "BackgroundColor" then
-            Alpha = GlassWindowAlpha
-        elseif Key == "MainColor" then
-            Alpha = GlassPanelAlpha
-        elseif Key == "OutlineColor" then
-            Alpha = GlassDividerAlpha
-        elseif AllowMappedFunctions == true and typeof(Key) == "function" then
-            Alpha = GlassWindowAlpha
-        end
-
-        if Alpha and Instance.BackgroundTransparency == 0 then
-            Props.BackgroundTransparency = Alpha
-            Instance.BackgroundTransparency = Alpha()
-            GlassTouched[Instance] = true
-        end
-    end
-end
-
-do
-    -- Normalisasi config awal + pin OutlineColor putih selama glass aktif
-    -- (border putih, seperti --w-bd & --divider pada simulasi HTML).
-    Library.Glass.Style = NormalizeGlassStyle(Library.Glass.Style)
-    Library.Glass.Tint = math.clamp(tonumber(Library.Glass.Tint) or 12, 0, 40)
-    Library.Glass.Enabled = Library.Glass.Enabled == true and Library.Glass.Style ~= "Original"
-
-    if Library.Glass.Enabled then
-        Library.Glass.OriginalOutlineColor = Library.Scheme.OutlineColor
-        Library.Scheme.OutlineColor = Color3.new(1, 1, 1)
-    end
-end
-
 --// Creator Functions \\--
 local function FillInstance(Table: { [string]: any }, Instance: GuiObject)
     local ThemeProperties = Library.Registry[Instance] or {}
 
     for key, value in Table do
-        if key == "Parent" then
-            continue
-        end
-
         if key ~= "Text" then
             local SchemeValue = GetSchemeValue(value)
 
@@ -1974,12 +1600,8 @@ local function FillInstance(Table: { [string]: any }, Instance: GuiObject)
         Instance[key] = value
     end
 
-    if next(ThemeProperties) ~= nil then
+    if GetTableSize(ThemeProperties) > 0 then
         Library.Registry[Instance] = ThemeProperties
-    end
-
-    if Table.Parent ~= nil then
-        Instance.Parent = Table.Parent
     end
 end
 
@@ -1989,18 +1611,12 @@ local function New(ClassName: string, Properties: { [string]: any }): any
     if Templates[ClassName] then
         FillInstance(Templates[ClassName], Instance)
     end
+    FillInstance(Properties, Instance)
 
     if Properties["Parent"] and not Properties["ZIndex"] then
         pcall(function()
             Instance.ZIndex = Properties.Parent.ZIndex
         end)
-    end
-
-    FillInstance(Properties, Instance)
-
-    -- Glass: daftarkan transparansi kaca pada instance baru
-    if Library.Glass and Library.Glass.Enabled then
-        GlassProcessInstance(Instance, Library.Registry[Instance], true)
     end
 
     return Instance
@@ -2023,8 +1639,21 @@ local function IconProperties(ClassName: string, Properties: { [string]: any }):
     return Mapped
 end
 
-local function IsFontIcon(Icon: Icon?): boolean
-    return Icon ~= nil and Icon.FontFace ~= nil
+local function IsFontIcon(Icon: Icon?, Size: UDim2?, Parent: Instance?): boolean
+    if Icon == nil or Icon.FontFace == nil or Size == nil then
+        return false
+    end
+
+    local Height = Size.Y.Offset
+    if Size.Y.Scale ~= 0 then
+        if not (Parent and Parent:IsA("GuiObject")) then
+            return false
+        end
+
+        Height += Parent.AbsoluteSize.Y / Library.DPIScale * Size.Y.Scale
+    end
+
+    return Height > Library.MaxSpriteIconSize
 end
 
 local function ImageContent(Icon: Icon?): { [string]: any }
@@ -2047,7 +1676,7 @@ local function TweenIcon(Target: GuiObject, Properties: { [string]: any }): Twee
 end
 
 function Library:CreateIcon(Icon: Icon?, Properties: { [string]: any }?, IsButton: boolean?): GuiObject
-    local IsFont = IsFontIcon(Icon)
+    local IsFont = IsFontIcon(Icon, Properties and Properties.Size, Properties and Properties.Parent)
     local ClassName = (if IsFont then "Text" else "Image") .. (if IsButton then "Button" else "Label")
 
     local Merged: { [string]: any } = {
@@ -2069,7 +1698,7 @@ function Library:CreateIcon(Icon: Icon?, Properties: { [string]: any }?, IsButto
 end
 
 function Library:ApplyIcon(Target: GuiObject, Icon: Icon?): GuiObject
-    local IsFont = IsFontIcon(Icon)
+    local IsFont = IsFontIcon(Icon, Target.Size, Target.Parent)
     local IsText = Target:IsA("TextLabel") or Target:IsA("TextButton")
 
     if IsFont ~= IsText then
@@ -2099,7 +1728,7 @@ function Library:ApplyIcon(Target: GuiObject, Icon: Icon?): GuiObject
         if not Target:FindFirstChild("IconPadding") then
             New("UIPadding", {
                 Name = "IconPadding",
-                PaddingLeft = UDim.new(-0.5, -0.5),
+                PaddingLeft = UDim.new(-0.5, 0),
                 PaddingRight = UDim.new(-0.5, 0),
                 Parent = Target,
             })
@@ -2963,355 +2592,6 @@ function Library:AddOutline(Frame: GuiObject)
     return OutlineStroke, ShadowStroke
 end
 
---// Glass \\--
--- API gaya kaca: SetGlassStyle / SetGlassTint / SetGlassShine / SetGlassBloom / RefreshGlass.
--- Semua nilai meniru variabel CSS pada simulasi HTML FALLENS_Ui.
-local GlassRefreshing = false
-local GlassSpecularConnection: RBXScriptConnection? = nil
-
-function Library:SetGlassStyle(Style: any, Options: { [string]: any }?)
-    if typeof(Style) == "table" then
-        Options = Style
-        Style = (Options :: any).Style
-    elseif typeof(Style) == "boolean" then
-        Style = if Style then Library.Glass.Style else "Original"
-    end
-
-    if Options == nil then
-        Options = {}
-    end
-
-    if Style ~= nil then
-        assert(typeof(Style) == "string", "Expected string for Style got: " .. typeof(Style))
-        Library.Glass.Style = NormalizeGlassStyle(Style)
-    end
-
-    if Options.Tint ~= nil then
-        Library.Glass.Tint = math.clamp(tonumber(Options.Tint) or 12, 0, 40)
-    end
-    if Options.Shine ~= nil then
-        Library.Glass.Shine = Options.Shine == true
-    end
-    if Options.Bloom ~= nil then
-        Library.Glass.Bloom = Options.Bloom == true
-    end
-
-    Library.Glass.Enabled = Library.Glass.Style ~= "Original"
-    Library:RefreshGlass()
-end
-
-function Library:SetGlassTint(Tint: number)
-    Library.Glass.Tint = math.clamp(tonumber(Tint) or 12, 0, 40)
-    Library:RefreshGlass()
-end
-
-function Library:SetGlassShine(Enabled: boolean)
-    Library.Glass.Shine = Enabled == true
-    Library:RefreshGlass()
-end
-
-function Library:SetGlassBloom(Enabled: boolean)
-    Library.Glass.Bloom = Enabled == true
-    Library:RefreshGlass()
-end
-
-function Library:RefreshGlass()
-    if GlassRefreshing or typeof(Library.Glass) ~= "table" then
-        return
-    end
-
-    GlassRefreshing = true
-
-    local Style = GetGlassStyle()
-    local Enabled = Style ~= nil
-    local Overlays = Library.GlassOverlays
-
-    -- Pin/restore OutlineColor: border putih kaca selama gaya aktif.
-    if Enabled then
-        if Library.Glass.OriginalOutlineColor == nil then
-            Library.Glass.OriginalOutlineColor = Library.Scheme.OutlineColor
-        end
-
-        Library.Scheme.OutlineColor = Color3.new(1, 1, 1)
-    elseif Library.Glass.OriginalOutlineColor ~= nil then
-        Library.Scheme.OutlineColor = Library.Glass.OriginalOutlineColor
-    end
-
-    -- Pastikan stroke "OutlineColor" dan transparansi registry konsisten dengan gaya aktif.
-    for Instance, Props in Library.Registry do
-        if Enabled then
-            if Props.Color == "OutlineColor" and Instance:IsA("UIStroke") then
-                Instance.Color = Color3.new(1, 1, 1)
-            end
-
-            GlassProcessInstance(Instance, Props, false)
-
-            -- Instance ber-schema-fungsi (MainFrame/Container dsb.) untuk window
-            -- yang dibuat sebelum glass diaktifkan lewat SetGlassStyle.
-            if
-                GlassFunctionMapped[Instance]
-                and Instance:IsA("GuiObject")
-                and Instance.BackgroundTransparency == 0
-            then
-                Props.BackgroundTransparency = GlassWindowAlpha
-                Instance.BackgroundTransparency = GlassWindowAlpha()
-                GlassTouched[Instance] = true
-            end
-        elseif Props.Color == "OutlineColor" and Instance:IsA("UIStroke") then
-            Instance.Color = Library.Scheme.OutlineColor
-        end
-    end
-
-    for Instance in GlassTouched do
-        local Props = Library.Registry[Instance]
-
-        if Enabled then
-            if Props then
-                if typeof(Props.BackgroundTransparency) == "function" then
-                    Instance.BackgroundTransparency = Props.BackgroundTransparency()
-                end
-                if typeof(Props.Transparency) == "function" then
-                    Instance.Transparency = Props.Transparency()
-                end
-            end
-        else
-            Instance.BackgroundTransparency = 0
-            Instance.Transparency = 0
-        end
-    end
-
-    if Overlays then
-        -- Kilau diagonal (gaya "Kaca"): linear-gradient(115deg) ala ::after di HTML.
-        if Enabled and Style.ShineAlpha > 0 and Library.Glass.Shine then
-            Overlays.Shine.Visible = true
-            Overlays.Shine.BackgroundTransparency = 0
-        else
-            Overlays.Shine.Visible = false
-        end
-
-        -- Tepi atas berkilau: meniru box-shadow inset "0 1px 0 rgba(255,255,255,...)".
-        if Enabled then
-            Overlays.TopEdge.Visible = true
-            Overlays.TopEdge.BackgroundTransparency = 1 - Style.TopEdgeAlpha
-        else
-            Overlays.TopEdge.Visible = false
-        end
-
-        -- Specular mengikuti kursor (gaya "Lensa"):
-        -- meniru radial-gradient(340px at var(--mx) var(--my), rgba(255,255,255,.09)).
-        if Enabled and Style.SpecularAlpha > 0 and Library.Glass.Shine then
-            Overlays.Specular.Visible = true
-            Overlays.Specular.BackgroundTransparency = 0
-
-            if not GlassSpecularConnection then
-                GlassSpecularConnection = RunService.RenderStepped:Connect(function()
-                    local Specular = Overlays.Specular
-                    if not (Specular and Specular.Visible) then
-                        return
-                    end
-
-                    if not Specular.Parent then
-                        if GlassSpecularConnection then
-                            GlassSpecularConnection:Disconnect()
-                            GlassSpecularConnection = nil
-                        end
-
-                        return
-                    end
-
-                    local AbsPos = Specular.AbsolutePosition
-                    local AbsSize = Specular.AbsoluteSize
-                    local DX = (Mouse.X - AbsPos.X) - AbsSize.X / 2
-                    local DY = (Mouse.Y - AbsPos.Y) - AbsSize.Y / 2
-                    local Distance = math.sqrt(DX * DX + DY * DY)
-
-                    Overlays.SpecularGradient.Rotation = math.deg(math.atan2(DY, DX))
-
-                    if Distance > 1 then
-                        local MaxDistance = math.max(AbsSize.X, AbsSize.Y) / 2
-                        local Magnitude = math.clamp(Distance / MaxDistance, 0, 1) * 0.35
-
-                        Overlays.SpecularGradient.Offset = Vector2.new(
-                            DX / Distance * Magnitude,
-                            DY / Distance * Magnitude
-                        )
-                    end
-                end)
-            end
-        else
-            Overlays.Specular.Visible = false
-
-            if GlassSpecularConnection then
-                GlassSpecularConnection:Disconnect()
-                GlassSpecularConnection = nil
-            end
-        end
-
-        -- Rim kromatik pada stroke window (gaya "Lensa"):
-        -- meniru inset rgba(255,80,140,...) kiri dan rgba(0,230,255,...) kanan.
-        if Overlays.RimGradient then
-            if Enabled and Style.Rim then
-                Overlays.RimGradient.Color = ColorSequence.new({
-                    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 80, 140)),
-                    ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
-                    ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 230, 255)),
-                })
-
-                if Overlays.Rim then
-                    Overlays.Rim.Thickness = 1.5
-                end
-            else
-                Overlays.RimGradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
-
-                if Overlays.Rim then
-                    Overlays.Rim.Thickness = 1
-                end
-            end
-        end
-
-        -- Bayangan bloom: meniru box-shadow "0 18px 50px rgba(0,0,0,...)".
-        local Bloom = Enabled and Library.Glass.Bloom
-
-        for Index, Stroke in Overlays.ShadowStrokes do
-            if Bloom then
-                if Index == 1 then
-                    Stroke.Transparency = 1 - Style.BloomAlpha
-                elseif Index == 2 then
-                    Stroke.Transparency = 1 - Style.BloomAlpha * 0.6
-                else
-                    Stroke.Transparency = 1 - Style.BloomAlpha * 0.35
-                end
-            else
-                Stroke.Transparency = if Index == 1 then 0 else 1
-            end
-        end
-    end
-
-    GlassRefreshing = false
-end
-
--- Membangun overlay glass (kilau, tepi atas, specular, rim, bloom) pada window utama.
-function Library:ApplyGlassToWindow(
-    Frame: GuiObject,
-    WindowInfo: { [string]: any },
-    OutlineStroke: UIStroke?,
-    ShadowStroke: UIStroke?
-)
-    local Radius = WindowInfo.CornerRadius
-    local Overlays = {}
-
-    -- Kilau diagonal: meniru ::after linear-gradient(115deg, ...) gaya "Kaca".
-    Overlays.Shine = New("Frame", {
-        Name = "GlassShine",
-        Active = false,
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BackgroundTransparency = 1,
-        Size = UDim2.fromScale(1, 1),
-        Visible = false,
-        ZIndex = 11,
-        Parent = Frame,
-    })
-    table.insert(
-        Library.Corners,
-        New("UICorner", {
-            CornerRadius = UDim.new(0, Radius),
-            Parent = Overlays.Shine,
-        })
-    )
-    Overlays.ShineGradient = New("UIGradient", {
-        Rotation = 115,
-        Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 1),
-            NumberSequenceKeypoint.new(0.28, 1),
-            NumberSequenceKeypoint.new(0.40, 0.95),
-            NumberSequenceKeypoint.new(0.46, 0.87),
-            NumberSequenceKeypoint.new(0.52, 0.96),
-            NumberSequenceKeypoint.new(0.64, 1),
-            NumberSequenceKeypoint.new(1, 1),
-        }),
-        Parent = Overlays.Shine,
-    })
-
-    -- Tepi atas berkilau: meniru box-shadow inset "0 1px 0 rgba(255,255,255,...)".
-    Overlays.TopEdge = New("Frame", {
-        Name = "GlassTopEdge",
-        Active = false,
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 1),
-        Visible = false,
-        ZIndex = 11,
-        Parent = Frame,
-    })
-    Overlays.TopEdgeGradient = New("UIGradient", {
-        Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 1),
-            NumberSequenceKeypoint.new(0.12, 0.45),
-            NumberSequenceKeypoint.new(0.5, 0),
-            NumberSequenceKeypoint.new(0.88, 0.45),
-            NumberSequenceKeypoint.new(1, 1),
-        }),
-        Parent = Overlays.TopEdge,
-    })
-
-    -- Specular mengikuti kursor: meniru radial-gradient(340px at var(--mx) var(--my)) "Lensa".
-    Overlays.Specular = New("Frame", {
-        Name = "GlassSpecular",
-        Active = false,
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BackgroundTransparency = 1,
-        Size = UDim2.fromScale(1, 1),
-        Visible = false,
-        ZIndex = 10,
-        Parent = Frame,
-    })
-    table.insert(
-        Library.Corners,
-        New("UICorner", {
-            CornerRadius = UDim.new(0, Radius),
-            Parent = Overlays.Specular,
-        })
-    )
-    Overlays.SpecularGradient = New("UIGradient", {
-        Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.91),
-            NumberSequenceKeypoint.new(0.45, 0.985),
-            NumberSequenceKeypoint.new(1, 1),
-        }),
-        Parent = Overlays.Specular,
-    })
-
-    -- Rim kromatik: meniru inset rgba(255,80,140,...)/rgba(0,230,255,...) gaya "Lensa".
-    Overlays.Rim = OutlineStroke
-    if OutlineStroke then
-        Overlays.RimGradient = New("UIGradient", {
-            Color = ColorSequence.new(Color3.new(1, 1, 1)),
-            Parent = OutlineStroke,
-        })
-    end
-
-    -- Bayangan bloom: meniru box-shadow "0 18px 50px rgba(0,0,0,...)".
-    Overlays.ShadowStrokes = {}
-    if ShadowStroke then
-        table.insert(Overlays.ShadowStrokes, ShadowStroke)
-    end
-    for _, Info in { { Thickness = 7 }, { Thickness = 14 } } do
-        table.insert(
-            Overlays.ShadowStrokes,
-            New("UIStroke", {
-                Color = Color3.new(0, 0, 0),
-                Thickness = Info.Thickness,
-                Transparency = 1,
-                ZIndex = 1,
-                Parent = Frame,
-            })
-        )
-    end
-
-    Library.GlassOverlays = Overlays
-    Library:RefreshGlass()
-end
-
 function Library:AddBlank(Frame: GuiObject, Size: UDim2)
     return New("Frame", {
         BackgroundTransparency = 1,
@@ -3321,9 +2601,10 @@ function Library:AddBlank(Frame: GuiObject, Size: UDim2)
 end
 
 --// Animations \\--
+local TransparencyCache = {}
 local ActiveTabTweens = setmetatable({}, { __mode = "k" })
 
-function Library:PlayTabAnimation(Tab, Showing: boolean, OnComplete: (() -> ())?, PreviousTab: any?)
+function Library:PlayTabAnimation(Tab, Showing: boolean, OnComplete: (() -> ())?)
     if type(Tab) ~= "table" or not Tab.Container then
         if OnComplete then
             OnComplete()
@@ -3364,13 +2645,10 @@ function Library:PlayTabAnimation(Tab, Showing: boolean, OnComplete: (() -> ())?
             Bottom = UDim2.fromOffset(0, Offset),
         }
 
-        PreviousTab = PreviousTab or Library.PreviousTab
-        if SwipeFrom == "auto" and PreviousTab then
+        if SwipeFrom == "auto" and Library.PreviousTab then
             local CurrentOrder = Tab.Button.LayoutOrder
-            local PreviousOrder = PreviousTab.Button.LayoutOrder
-            if CurrentOrder and PreviousOrder and Tab.IsSubTab then
-                StartPosition = CurrentOrder > PreviousOrder and StartingPositions.Right or StartingPositions.Left
-            elseif CurrentOrder and PreviousOrder then -- this may be unnecessary but oh well
+            local PreviousOrder = Library.PreviousTab.Button.LayoutOrder
+            if CurrentOrder and PreviousOrder then -- this may be unnecessary but oh well
                 StartPosition = CurrentOrder > PreviousOrder and StartingPositions.Top or StartingPositions.Bottom -- bigger order means its under the current button
             else
                 StartPosition = StartingPositions.Bottom
@@ -4077,17 +3355,23 @@ function Library:AddDraggableButton(...)
     local Func
     local ExcludeScaling
     local ExcludeDragging
+    local Circle
+    local ButtonSize
 
     if typeof(Params) == "table" then
         Text = Params.Text
         Func = Params.Callback or Params.Func
         ExcludeScaling = Params.ExcludeScaling
         ExcludeDragging = Params.ExcludeDragging
+        Circle = Params.Circle
+        ButtonSize = Params.Size or Params.ButtonSize
     elseif typeof(Params) == "string" then
         Text = Params
         Func = select(2, ...)
         ExcludeScaling = select(3, ...)
         ExcludeDragging = select(4, ...)
+        Circle = select(5, ...)
+        ButtonSize = select(6, ...)
     end
 
     local DraggableButton = {
@@ -4102,13 +3386,24 @@ function Library:AddDraggableButton(...)
         ZIndex = 1,
         Parent = Floats,
     })
-    table.insert(
-        Library.Corners,
+    if ButtonSize then
+        Button.Size = UDim2.fromOffset(ButtonSize, ButtonSize)
+    end
+    if Circle then
+        --// Circular buttons use a scale based corner that is not tracked by Library.Corners so Window:SetCornerRadius keeps the round shape
         New("UICorner", {
-            CornerRadius = UDim.new(0, Library.CornerRadius),
+            CornerRadius = UDim.new(1, 0),
             Parent = Button,
         })
-    )
+    else
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, Library.CornerRadius),
+                Parent = Button,
+            })
+        )
+    end
     if not ExcludeScaling then
         table.insert(
             Library.Scales,
@@ -4137,7 +3432,11 @@ function Library:AddDraggableButton(...)
         local X, Y = Library:GetTextBounds(Text, Library.Scheme.Font, 16)
 
         Button.Text = Text
-        Button.Size = UDim2.fromOffset(X * 2, Y * 2)
+        if ButtonSize then
+            Button.Size = UDim2.fromOffset(ButtonSize, ButtonSize)
+        else
+            Button.Size = UDim2.fromOffset(X * 2, Y * 2)
+        end
     end
 
     if not ExcludeDragging then
@@ -4254,6 +3553,8 @@ function Library:AddDraggableImageButton(...)
     local Func
     local ExcludeScaling
     local ExcludeDragging
+    local Circle
+    local ButtonSize
 
     if typeof(Params) == "table" then
         Icon = Params.Icon
@@ -4261,12 +3562,16 @@ function Library:AddDraggableImageButton(...)
         Func = Params.Callback or Params.Func
         ExcludeScaling = Params.ExcludeScaling
         ExcludeDragging = Params.ExcludeDragging
+        Circle = Params.Circle
+        ButtonSize = Params.Size or Params.ButtonSize
     elseif typeof(Params) == "string" or typeof(Params) == "number" then
         Icon = Params
         IconSize = select(2, ...)
         Func = select(3, ...)
         ExcludeScaling = select(4, ...)
         ExcludeDragging = select(5, ...)
+        Circle = select(6, ...)
+        ButtonSize = select(7, ...)
     end
 
     local DraggableImageButton = {}
@@ -4274,7 +3579,7 @@ function Library:AddDraggableImageButton(...)
     local Button = New("TextButton", {
         BackgroundColor3 = "BackgroundColor",
         Position = UDim2.fromOffset(6, 6),
-        Size = UDim2.fromOffset(IconSize + 12, IconSize + 12),
+        Size = UDim2.fromOffset(ButtonSize or (IconSize + 12), ButtonSize or (IconSize + 12)),
         Text = "",
         ZIndex = 1,
         Parent = Floats,
@@ -4289,13 +3594,21 @@ function Library:AddDraggableImageButton(...)
         Parent = Button,
     })
 
-    table.insert(
-        Library.Corners,
+    if Circle then
+        --// Circular buttons use a scale based corner that is not tracked by Library.Corners so Window:SetCornerRadius keeps the round shape
         New("UICorner", {
-            CornerRadius = UDim.new(0, Library.CornerRadius),
+            CornerRadius = UDim.new(1, 0),
             Parent = Button,
         })
-    )
+    else
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, Library.CornerRadius),
+                Parent = Button,
+            })
+        )
+    end
     if not ExcludeScaling then
         table.insert(
             Library.Scales,
@@ -4332,7 +3645,7 @@ function Library:AddDraggableImageButton(...)
     function DraggableImageButton:SetIconSize(NewSize: number)
         IconSize = NewSize
         IconImage.Size = UDim2.fromOffset(IconSize, IconSize)
-        Button.Size = UDim2.fromOffset(IconSize + 12, IconSize + 12)
+        Button.Size = UDim2.fromOffset(ButtonSize or (IconSize + 12), ButtonSize or (IconSize + 12))
     end
 
     if not ExcludeDragging then
@@ -4409,7 +3722,7 @@ function Library:AddContextMenu(
             CanvasSize = UDim2.fromOffset(0, 0),
             ScrollBarImageColor3 = "OutlineColor",
             ScrollBarThickness = List == 2 and 2 or 0,
-            Size = typeof(Size) == "function" and UDim2.new() or Size,
+            Size = typeof(Size) == "function" and Size() or Size,
             TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
             Visible = false,
             ZIndex = 1,
@@ -4418,7 +3731,7 @@ function Library:AddContextMenu(
     else
         Menu = New("Frame", {
             BackgroundColor3 = "BackgroundColor",
-            Size = typeof(Size) == "function" and UDim2.new() or Size,
+            Size = typeof(Size) == "function" and Size() or Size,
             Visible = false,
             ZIndex = 1,
             Parent = ParentGui,
@@ -4580,7 +3893,11 @@ function Library:AddContextMenu(
             local Tween = TweenService:Create(Menu, TweenInfo, { Size = OpenSize })
             Table.OpenCloseTween = Tween
 
-            Tween.Completed:Once(function()
+            local Connection; Connection = Library:GiveSignal(Tween.Completed:Once(function()
+                if Connection then
+                    Connection:Disconnect()
+                end
+
                 if Table.OpenCloseTween == Tween then
                     StopTween(Table.OpenCloseTween, true)
                     Table.OpenCloseTween = nil
@@ -4589,7 +3906,7 @@ function Library:AddContextMenu(
                         Menu.AutomaticSize = Enum.AutomaticSize.Y
                     end
                 end
-            end)
+            end))
 
             Tween:Play()
         else
@@ -4663,7 +3980,11 @@ function Library:AddContextMenu(
             local Tween = TweenService:Create(Menu, TweenInfo, { Size = CollapsedSize })
             Table.OpenCloseTween = Tween
 
-            Tween.Completed:Once(function()
+            local Connection; Connection = Library:GiveSignal(Tween.Completed:Once(function(PlaybackState)
+                if Connection then
+                    Connection:Disconnect()
+                end
+
                 if Table.OpenCloseTween == Tween then
                     StopTween(Table.OpenCloseTween, true)
                     Table.OpenCloseTween = nil
@@ -4673,7 +3994,7 @@ function Library:AddContextMenu(
                         Menu.AutomaticSize = Enum.AutomaticSize.Y
                     end
                 end
-            end)
+            end))
 
             Tween:Play()
         else
@@ -4691,12 +4012,7 @@ function Library:AddContextMenu(
 
     function Table:SetSize(Size)
         Table.Size = Size
-
-        if typeof(Size) ~= "function" then
-            Menu.Size = Size
-        elseif Table.Active then
-            Menu.Size = Size()
-        end
+        Menu.Size = typeof(Size) == "function" and Size() or Size
     end
 
     function Table:Destroy()
@@ -5361,7 +4677,7 @@ do
                 Holder.Active = not Normal or IsPress
                 Checkbox.Visible = not Normal
                 ButtonStroke.Enabled = IsPress
-                Holder.BackgroundTransparency = IsPress and GlassSafeTransparency(Holder, "BackgroundTransparency") or 1
+                Holder.BackgroundTransparency = IsPress and 0 or 1
                 Holder.AutomaticSize = IsPress and Enum.AutomaticSize.X or Enum.AutomaticSize.None
                 Holder.Size = IsPress and UDim2.fromOffset(0, 20) or UDim2.new(1, 0, 0, 16)
                 ButtonPadding.PaddingLeft = UDim.new(0, IsPress and 8 or 0)
@@ -5512,7 +4828,7 @@ do
 
                 KeyPicker.Mode = Mode
 
-                Button.BackgroundTransparency = GlassSafeTransparency(Button, "BackgroundTransparency")
+                Button.BackgroundTransparency = 0
                 Button.TextTransparency = 0
 
                 MenuTable:Close()
@@ -6912,8 +6228,8 @@ do
 
         local function ApplyHolderVisual(Disabled: boolean)
             Holder.Active = not Disabled
-            HolderStroke.Transparency = Disabled and 0.5 or GlassSafeTransparency(HolderStroke, "Transparency")
-            Holder.BackgroundTransparency = Disabled and 0.5 or GlassSafeTransparency(Holder, "BackgroundTransparency")
+            HolderStroke.Transparency = Disabled and 0.5 or 0
+            Holder.BackgroundTransparency = Disabled and 0.5 or 0
 
             if Disabled then
                 Holder.BackgroundColor3 = ColorPicker.Value:Lerp(Library.Scheme.BackgroundColor, 0.5)
@@ -7471,7 +6787,7 @@ do
             local TextLabel = New("TextLabel", {
                 AutomaticSize = Enum.AutomaticSize.X,
                 BackgroundTransparency = 1,
-                Size = UDim2.fromScale(1, 1),
+                Size = UDim2.fromScale(1, 0),
                 Text = Text,
                 TextSize = 14,
                 TextTransparency = 0.5,
@@ -7512,7 +6828,7 @@ do
             })
         end
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         local Divider = {
             Connections = {},
@@ -7529,7 +6845,7 @@ do
 
         function Divider:SetVisible(Value)
             Holder.Visible = Value == true
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Divider:Destroy()
@@ -7550,7 +6866,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         table.insert(Groupbox.Elements, Divider)
@@ -7627,7 +6943,7 @@ do
             Label.Visible = Visible
 
             TextLabel.Visible = Label.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Label:SetText(Text: string)
@@ -7635,7 +6951,7 @@ do
             TextLabel.Text = Text
 
             Label:Display()
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         if Label.DoesWrap then
@@ -7650,7 +6966,7 @@ do
                 Label:Display()
                 Last = TextLabel.AbsoluteSize
 
-                QueueResize(Groupbox)
+                Groupbox:Resize()
             end))
         else
             New("UIListLayout", {
@@ -7662,7 +6978,7 @@ do
             })
         end
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Label.TextLabel = TextLabel
         Label.Container = Container
@@ -7706,7 +7022,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
 
             if Data.Idx then
                 Labels[Data.Idx] = nil
@@ -8028,8 +7344,7 @@ do
 
                 SubButton.Base.BackgroundColor3 = SubButton.Disabled and Library.Scheme.BackgroundColor or Library.Scheme.MainColor
                 SubButton.Label.TextTransparency = SubButton.Disabled and 0.8 or 0.4
-                SubButton.Stroke.Transparency = SubButton.Disabled and 0.5
-                    or GlassSafeTransparency(SubButton.Stroke, "Transparency")
+                SubButton.Stroke.Transparency = SubButton.Disabled and 0.5 or 0
 
                 if SubButton.IconImage and SubButton.IconImage.Visible then
                     SetIconProperties(SubButton.IconImage, { ImageTransparency = SubButton.Disabled and 0.8 or 0.4 })
@@ -8055,7 +7370,7 @@ do
                 SubButton.Visible = Visible
 
                 SubButton.Base.Visible = SubButton.Visible
-                QueueResize(Groupbox)
+                Groupbox:Resize()
             end
 
             function SubButton:SetText(Text: string)
@@ -8139,7 +7454,7 @@ do
 
             Button.Base.BackgroundColor3 = Button.Disabled and Library.Scheme.BackgroundColor or Library.Scheme.MainColor
             Button.Label.TextTransparency = Button.Disabled and 0.8 or 0.4
-            Button.Stroke.Transparency = Button.Disabled and 0.5 or GlassSafeTransparency(Button.Stroke, "Transparency")
+            Button.Stroke.Transparency = Button.Disabled and 0.5 or 0
 
             if Button.IconImage and Button.IconImage.Visible then
                 SetIconProperties(Button.IconImage, { ImageTransparency = Button.Disabled and 0.8 or 0.4 })
@@ -8164,7 +7479,7 @@ do
             Button.Visible = Visible
 
             Holder.Visible = Button.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Button:SetText(Text: string)
@@ -8184,7 +7499,7 @@ do
         end
 
         Button:UpdateColors()
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Button.Holder = Holder
         table.insert(Groupbox.Elements, Button)
@@ -8237,7 +7552,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
 
             if Info.Idx then
                 Buttons[Info.Idx] = nil
@@ -8352,7 +7667,7 @@ do
                 return
             end
 
-            CheckboxStroke.Transparency = Toggle.Disabled and 0.5 or GlassSafeTransparency(CheckboxStroke, "Transparency")
+            CheckboxStroke.Transparency = Toggle.Disabled and 0.5 or 0
 
             if Toggle.Disabled then
                 Label.TextTransparency = 0.8
@@ -8425,7 +7740,7 @@ do
             Toggle.Visible = Visible
 
             Button.Visible = Toggle.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Toggle:SetText(Text: string)
@@ -8452,7 +7767,7 @@ do
         end
 
         Toggle:Display()
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Toggle.TextLabel = Label
         Toggle.Container = Container
@@ -8496,7 +7811,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Toggles[Idx] = nil
         end
 
@@ -8614,9 +7929,8 @@ do
 
             local Offset = Toggle.Value and 1 or 0
 
-            Switch.BackgroundTransparency = Toggle.Disabled and 0.75
-                or GlassSafeTransparency(Switch, "BackgroundTransparency")
-            SwitchStroke.Transparency = Toggle.Disabled and 0.75 or GlassSafeTransparency(SwitchStroke, "Transparency")
+            Switch.BackgroundTransparency = Toggle.Disabled and 0.75 or 0
+            SwitchStroke.Transparency = Toggle.Disabled and 0.75 or 0
 
             Switch.BackgroundColor3 = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.MainColor
             SwitchStroke.Color = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.OutlineColor
@@ -8701,7 +8015,7 @@ do
             Toggle.Visible = Visible
 
             Button.Visible = Toggle.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Toggle:SetText(Text: string)
@@ -8728,7 +8042,7 @@ do
         end
 
         Toggle:Display()
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Toggle.TextLabel = Label
         Toggle.Container = Container
@@ -8772,7 +8086,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Toggles[Idx] = nil
         end
 
@@ -8884,7 +8198,7 @@ do
 
             Label.TextTransparency = Input.Disabled and 0.8 or 0
             Box.TextTransparency = Input.Disabled and 0.8 or 0
-            BoxStroke.Transparency = Input.Disabled and 0.5 or GlassSafeTransparency(BoxStroke, "Transparency")
+            BoxStroke.Transparency = Input.Disabled and 0.5 or 0
 
             Box.BackgroundColor3 = Input.Disabled and Library.Scheme.BackgroundColor or Library.Scheme.MainColor
             Library.Registry[Box].BackgroundColor3 = Input.Disabled and "BackgroundColor" or "MainColor"
@@ -8946,7 +8260,7 @@ do
             Input.Visible = Visible
 
             Holder.Visible = Input.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Input:SetText(Text: string)
@@ -9001,7 +8315,7 @@ do
             Input.TooltipTable.Disabled = Input.Disabled
         end
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Input.Holder = Holder
         Input.Label = Label
@@ -9050,7 +8364,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Options[Idx] = nil
         end
 
@@ -9140,12 +8454,13 @@ do
         })
         New("UIStroke", {
             ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
-            Color = GetTextStrokeColor,
+            Color = "DarkColor",
             LineJoinMode = Enum.LineJoinMode.Miter,
             Parent = DisplayLabel,
         })
 
         local InputTextBox
+        local InputTextBoxStroke
         if Info.AllowRightClickInput then
             InputTextBox = New("TextBox", {
                 BackgroundTransparency = 1,
@@ -9157,9 +8472,9 @@ do
                 ClearTextOnFocus = false,
                 Parent = Bar,
             })
-            New("UIStroke", {
+            InputTextBoxStroke = New("UIStroke", {
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
-                Color = GetTextStrokeColor,
+                Color = "DarkColor",
                 LineJoinMode = Enum.LineJoinMode.Miter,
                 Parent = InputTextBox,
             })
@@ -9299,7 +8614,7 @@ do
             Slider.Visible = Visible
 
             Holder.Visible = Slider.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Slider:SetText(Text: string)
@@ -9359,6 +8674,28 @@ do
 
                 Num = Round(Num, Slider.Rounding)
                 Slider:SetValue(Num)
+            end))
+
+            table.insert(Slider.Connections, InputTextBox.Focused:Connect(function()
+                if Slider.Disabled then
+                    return
+                end
+
+                Library.Registry[InputTextBoxStroke].Color = "AccentColor"
+                TweenService:Create(InputTextBoxStroke, Library.TweenInfo, {
+                    Color = Library.Scheme.AccentColor,
+                }):Play()
+            end))
+
+            table.insert(Slider.Connections, InputTextBox.FocusLost:Connect(function()
+                if Slider.Disabled then
+                    return
+                end
+
+                Library.Registry[InputTextBoxStroke].Color = "DarkColor"
+                TweenService:Create(InputTextBoxStroke, Library.TweenInfo, {
+                    Color = Library.Scheme.DarkColor,
+                }):Play()
             end))
         end
 
@@ -9438,7 +8775,7 @@ do
 
         Slider:UpdateColors()
         Slider:Display()
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Slider.Holder = Holder
         table.insert(Groupbox.Elements, Slider)
@@ -9469,7 +8806,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Options[Idx] = nil
         end
 
@@ -9502,9 +8839,6 @@ do
             Values = Info.Values,
             DisabledValues = Info.DisabledValues,
             ValueImages = Info.ValueImages,
-            FormatValue = Info.FormatValue,
-            FormatDisplayValue = Info.FormatDisplayValue,
-            FormatListValue = Info.FormatListValue,
 
             Multi = Info.Multi,
             DragSelect = Info.Multi and not Library.IsMobile and Info.DragSelect == true,
@@ -9718,35 +9052,6 @@ do
         local PoolSize = math.max(1, Info.MaxVisibleDropdownItems + 2)
         local Pool = {}
         local FilteredEntries = {}
-        local TextWidths = {}
-
-        local function GetListWidth()
-            local Width = DisplayContainer.AbsoluteSize.X / Library.DPIScale
-            if not Info.AutoWidth then
-                return Width
-            end
-
-            for _, Entry in FilteredEntries do
-                local TextWidth = TextWidths[Entry.FormattedValue]
-                if not TextWidth then
-                    TextWidth = Library:GetTextBounds(Entry.FormattedValue, Library.Scheme.Font, 14)
-                    TextWidths[Entry.FormattedValue] = TextWidth
-                end
-
-                local Extra = 16
-                if Entry.ValueImage then
-                    Extra += 18
-                end
-
-                if Entry.IsDivider and Entry.Title then
-                    Extra += 40
-                end
-
-                Width = math.max(Width, TextWidth + Extra)
-            end
-
-            return math.ceil(Width)
-        end
 
         function Dropdown:RecalculateListSize(Count)
             local ItemCount = Count or #FilteredEntries
@@ -9755,7 +9060,7 @@ do
             MenuTable.Menu.CanvasSize = UDim2.fromOffset(0, ItemCount * ItemHeight)
 
             MenuTable:SetSize(function()
-                return UDim2.fromOffset(GetListWidth(), Y)
+                return UDim2.fromOffset((DisplayContainer.AbsoluteSize.X / Library.DPIScale), Y)
             end)
         end
 
@@ -9778,19 +9083,18 @@ do
             local Str = ""
             local ValueImage = nil
             local IsDictionary = not IsSequentialArray(Dropdown.Values)
-            local FormatDisplayValue = Dropdown.FormatDisplayValue or Dropdown.FormatValue
 
             if Info.Multi then
                 for Key, RawValue in Dropdown.Values do
                     local Value = IsDictionary and Key or RawValue
 
-                    if not IsDropdownDivider(RawValue) and Dropdown.Value[Value] then
+                    if Dropdown.Value[Value] then
                         if not ValueImage then
                             ValueImage = GetValueImage(Value, RawValue)
                         end
 
                         Str = Str
-                            .. (FormatDisplayValue and tostring(FormatDisplayValue(RawValue)) or tostring(RawValue))
+                            .. (Info.FormatDisplayValue and tostring(Info.FormatDisplayValue(RawValue)) or tostring(RawValue))
                             .. ", "
                     end
                 end
@@ -9805,14 +9109,13 @@ do
                 ValueImage = GetValueImage(Dropdown.Value, DisplayValue)
                 Str = DisplayValue and tostring(DisplayValue) or ""
 
-                if Str ~= "" and FormatDisplayValue then
-                    Str = tostring(FormatDisplayValue(Str))
+                if Str ~= "" and Info.FormatDisplayValue then
+                    Str = tostring(Info.FormatDisplayValue(Str))
                 end
             end
 
-            local PlainStr = Str:gsub("<[^>]*>", "")
-            if utf8.len(PlainStr) and utf8.len(PlainStr) > 25 then
-                Str = PlainStr:sub(1, utf8.offset(PlainStr, 23) - 1) .. "..."
+            if #Str > 25 then
+                Str = Str:sub(1, 22) .. "..."
             end
 
             DisplayButton.Text = (Str == "" and "---" or Str)
@@ -9857,51 +9160,23 @@ do
             local Values = Dropdown.Values
             local DisabledValues = Dropdown.DisabledValues
             local IsDictionary = not IsSequentialArray(Values)
-            local FormatListValue = Dropdown.FormatListValue or Dropdown.FormatValue
 
             --// Fuzzy-match dropdown values the same way the sidebar search
             --// does, so e.g. "clr" can find "Clear Inventory" in a list \\--
-            local SearchQuery = SearchBox and NormalizeSearch(LowerText(SearchBox.Text)) or ""
+            local SearchQuery = SearchBox and NormalizeSearch(SearchBox.Text:lower()) or ""
             local IsSearching = SearchQuery ~= ""
 
-            local Keys = {}
-            for Key in Values do
-                table.insert(Keys, Key)
-            end
+            local EnabledList, DisabledList = {}, {}
+            local Pending = {}
 
-            if not IsDictionary then
-                table.sort(Keys)
-            end
-
-            local Groups = { { Items = {} } }
-            local Count = 0
-
-            for _, Key in Keys do
-                local RawValue = Values[Key]
-
-                if IsDropdownDivider(RawValue) then
-                    if not IsDictionary then
-                        local Title = RawValue.Title and tostring(RawValue.Title) or nil
-
-                        table.insert(Groups, {
-                            Divider = {
-                                IsDivider = true,
-                                Title = Title,
-                                FormattedValue = Title or "",
-                            },
-                            Items = {},
-                        })
-                    end
-
-                    continue
-                end
-
+            for Key, RawValue in Values do
                 local Value = IsDictionary and Key or RawValue
-                local FormattedValue = tostring(FormatListValue and FormatListValue(RawValue) or RawValue)
+
+                local FormattedValue = tostring(Info.FormatListValue and Info.FormatListValue(RawValue) or RawValue)
 
                 local MatchScore = 0
                 if IsSearching then
-                    local Matched, Score = FuzzyScore(LowerText((FormattedValue:gsub("<[^>]*>", ""))), SearchQuery)
+                    local Matched, Score = FuzzyScore(FormattedValue:lower(), SearchQuery)
                     if not Matched then
                         continue
                     end
@@ -9917,55 +9192,50 @@ do
                     FormattedValue = FormattedValue,
                     IsDisabled = IsDisabled,
                     ValueImage = GetValueImage(Value, RawValue),
+                    SortKey = Key,
                     MatchScore = MatchScore,
-                    Order = Count + 1,
+                    Order = #Pending + 1,
                 }
 
-                Count += 1
-                table.insert(Groups[#Groups].Items, Entry)
+                table.insert(Pending, Entry)
+            end
+
+            if IsSearching then
+                --// Best matches first; ties fall back to original order \\--
+                table.sort(Pending, function(A, B)
+                    if A.MatchScore ~= B.MatchScore then
+                        return A.MatchScore > B.MatchScore
+                    end
+                    return A.Order < B.Order
+                end)
+            elseif not IsDictionary then
+                table.sort(Pending, function(A, B)
+                    return A.SortKey < B.SortKey
+                end)
             end
 
             table.clear(FilteredEntries)
 
-            for _, Group in Groups do
-                local Items = Group.Items
-                if IsSearching then
-                    if #Items == 0 then
-                        continue
-                    end
-
-                    --// Best matches first; ties fall back to original order \\--
-                    table.sort(Items, function(A, B)
-                        if A.MatchScore ~= B.MatchScore then
-                            return A.MatchScore > B.MatchScore
-                        end
-                        return A.Order < B.Order
-                    end)
+            if Dropdown.KeepDisabledValuePosition then
+                for _, Entry in Pending do
+                    table.insert(FilteredEntries, Entry)
                 end
+                return
+            end
 
-                if Group.Divider then
-                    table.insert(FilteredEntries, Group.Divider)
+            for _, Entry in Pending do
+                if Entry.IsDisabled then
+                    table.insert(DisabledList, Entry)
+                else
+                    table.insert(EnabledList, Entry)
                 end
+            end
 
-                if Dropdown.KeepDisabledValuePosition then
-                    for _, Entry in Items do
-                        table.insert(FilteredEntries, Entry)
-                    end
-
-                    continue
-                end
-
-                for _, Entry in Items do
-                    if not Entry.IsDisabled then
-                        table.insert(FilteredEntries, Entry)
-                    end
-                end
-
-                for _, Entry in Items do
-                    if Entry.IsDisabled then
-                        table.insert(FilteredEntries, Entry)
-                    end
-                end
+            for _, Entry in EnabledList do
+                table.insert(FilteredEntries, Entry)
+            end
+            for _, Entry in DisabledList do
+                table.insert(FilteredEntries, Entry)
             end
         end
 
@@ -10005,28 +9275,6 @@ do
                 Row.Corner.BottomLeftRadius = IsLast and UDim.new(0, Library.CornerRadius / 2) or UDim.new(0, 0)
 
                 Row.Button.Text = Entry.FormattedValue
-                Row.Button.TextXAlignment = Entry.IsDivider and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left
-                Row.LeftLine.Visible = Entry.IsDivider == true
-                Row.RightLine.Visible = Entry.IsDivider == true and Entry.Title ~= nil
-
-                if Entry.IsDivider then
-                    Row.Image.Visible = false
-                    Row.Button.Size = UDim2.new(1, 0, 0, ItemHeight - 1)
-                    Row.Button.Position = UDim2.fromOffset(0, 0)
-
-                    if Entry.Title then
-                        local TitleWidth = Library:GetTextBounds(Entry.Title, Library.Scheme.Font, 14)
-                        local HalfWidth = TitleWidth // 2 + 10
-
-                        Row.LeftLine.Size = UDim2.new(0.5, -7 - HalfWidth, 0, 2)
-                        Row.RightLine.Size = UDim2.new(0.5, -7 - HalfWidth, 0, 2)
-                    else
-                        Row.LeftLine.Size = UDim2.new(1, -14, 0, 2)
-                    end
-
-                    Row:UpdateButton()
-                    continue
-                end
 
                 if Entry.ValueImage then
                     Row.Image = Library:ApplyIcon(Row.Image, Entry.ValueImage)
@@ -10075,7 +9323,7 @@ do
 
         local function ApplyDragIndex(Index, InRange)
             local Entry = FilteredEntries[Index]
-            if not Entry or Entry.IsDisabled or Entry.IsDivider then
+            if not Entry or Entry.IsDisabled then
                 return
             end
 
@@ -10173,7 +9421,6 @@ do
             local Button = New("TextButton", {
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, ItemHeight),
-                RichText = true,
                 Text = "",
                 TextSize = 14,
                 TextTransparency = 0.5,
@@ -10186,42 +9433,14 @@ do
                 Parent = Button,
             })
 
-            local LeftLine = New("Frame", {
-                BackgroundColor3 = "MainColor",
-                BorderColor3 = "OutlineColor",
-                BorderSizePixel = 1,
-                Position = UDim2.fromOffset(7, (ItemHeight - 1) / 2 - 1),
-                Visible = false,
-                Parent = Container,
-            })
-
-            local RightLine = New("Frame", {
-                AnchorPoint = Vector2.new(1, 0),
-                BackgroundColor3 = "MainColor",
-                BorderColor3 = "OutlineColor",
-                BorderSizePixel = 1,
-                Position = UDim2.new(1, -7, 0, (ItemHeight - 1) / 2 - 1),
-                Visible = false,
-                Parent = Container,
-            })
-
             Row.Container = Container
             Row.Corner = Corner
             Row.Image = Image
             Row.Button = Button
-            Row.LeftLine = LeftLine
-            Row.RightLine = RightLine
 
             function Row:UpdateButton()
                 local Entry = Row.Entry
                 if not Entry then
-                    return
-                end
-
-                if Entry.IsDivider then
-                    Row.Selected = false
-                    Container.BackgroundTransparency = 1
-                    Button.TextTransparency = 0.5
                     return
                 end
 
@@ -10234,7 +9453,7 @@ do
 
                 Row.Selected = Selected and true or false
 
-                Container.BackgroundTransparency = Selected and GlassSafeTransparency(Container, "BackgroundTransparency") or 1
+                Container.BackgroundTransparency = Selected and 0 or 1
                 Button.TextTransparency = Entry.IsDisabled and 0.8 or Selected and 0 or 0.5
 
                 if Entry.ValueImage then
@@ -10244,7 +9463,7 @@ do
 
             table.insert(Dropdown.Connections, Button.MouseButton1Click:Connect(function()
                 local Entry = Row.Entry
-                if not Entry or Entry.IsDisabled or Entry.IsDivider or DragSelecting then
+                if not Entry or Entry.IsDisabled or DragSelecting then
                     return
                 end
 
@@ -10278,7 +9497,7 @@ do
 
             table.insert(Dropdown.Connections, Button.MouseEnter:Connect(function()
                 local Entry = Row.Entry
-                if not Entry or Entry.IsDisabled or Entry.IsDivider then
+                if not Entry or Entry.IsDisabled then
                     return
                 end
 
@@ -10298,7 +9517,7 @@ do
 
             table.insert(Dropdown.Connections, Button.MouseLeave:Connect(function()
                 local Entry = Row.Entry
-                if not Entry or Entry.IsDisabled or Entry.IsDivider then
+                if not Entry or Entry.IsDisabled then
                     return
                 end
 
@@ -10322,7 +9541,7 @@ do
                 end
 
                 local Entry = Row.Entry
-                if not Entry or Entry.IsDisabled or Entry.IsDivider then
+                if not Entry or Entry.IsDisabled then
                     return
                 end
 
@@ -10335,7 +9554,6 @@ do
                 table.clear(DragInitialValues)
 
                 for _, FilteredEntry in FilteredEntries do
-                    if FilteredEntry.IsDivider then continue end
                     DragInitialValues[FilteredEntry.Value] = Dropdown.Value[FilteredEntry.Value]
                 end
 
@@ -10382,24 +9600,14 @@ do
 
             RecomputeFilteredEntries()
 
-            if MenuTable.Menu.CanvasPosition ~= Vector2.zero then
-                MenuTable.Menu.CanvasPosition = Vector2.zero
-            end
+            MenuTable.Menu.CanvasPosition = Vector2.new(0, 0)
 
             Dropdown:RefreshPool()
             Dropdown:RecalculateListSize(#FilteredEntries)
         end
 
-        local EnsurePool = function()
-            if #Pool > 0 then
-                return
-            end
-
-            for _ = 1, PoolSize do
-                table.insert(Pool, CreatePoolRow())
-            end
-
-            Dropdown:RefreshPool()
+        for _ = 1, PoolSize do
+            table.insert(Pool, CreatePoolRow())
         end
 
         table.insert(Dropdown.Connections, MenuTable.Menu:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
@@ -10407,10 +9615,6 @@ do
         end))
 
         local function ValueExists(Val)
-            if IsDropdownDivider(Val) then
-                return false
-            end
-
             if IsSequentialArray(Dropdown.Values) then
                 for _, Existing in Dropdown.Values do
                     if Existing == Val then
@@ -10582,7 +9786,7 @@ do
             Dropdown.Visible = Visible
 
             Holder.Visible = Dropdown.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Dropdown:SetText(Text: string)
@@ -10607,7 +9811,6 @@ do
                 return
             end
 
-            EnsurePool()
             MenuTable:Toggle()
         end
 
@@ -10655,7 +9858,7 @@ do
                     end
                 end
 
-            elseif Dropdown.Values[Default] ~= nil and not IsDropdownDivider(Dropdown.Values[Default]) then
+            elseif Dropdown.Values[Default] ~= nil then
                 table.insert(Resolved, IsDictionary and Default or Dropdown.Values[Default])
             end
 
@@ -10679,7 +9882,7 @@ do
         Dropdown:UpdateColors()
         Dropdown:Display()
         Dropdown:BuildDropdownList()
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Dropdown.Holder = Holder
         Dropdown.Label = Label
@@ -10730,7 +9933,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Options[Idx] = nil
         end
 
@@ -10971,14 +10174,14 @@ do
             Viewport.Object = Object
             ;(Viewport.Object :: PVInstance).Parent = ViewportFrame
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Viewport:SetHeight(Height: number)
             assert(Height > 0, "Height must be greater than 0.")
 
             Holder.Size = UDim2.new(1, 0, 0, Height)
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Viewport:Focus()
@@ -11067,10 +10270,10 @@ do
             Viewport.Visible = Visible
 
             Holder.Visible = Viewport.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Viewport.Holder = Holder
         table.insert(Groupbox.Elements, Viewport)
@@ -11095,7 +10298,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Options[Idx] = nil
         end
 
@@ -11181,7 +10384,7 @@ do
 
             Image.Height = Height
             Holder.Size = UDim2.new(1, 0, 0, Height)
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Image:SetImage(NewImage: string)
@@ -11240,10 +10443,10 @@ do
             Image.Visible = Visible
 
             Holder.Visible = Image.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Image.Holder = Holder
         table.insert(Groupbox.Elements, Image)
@@ -11262,7 +10465,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Options[Idx] = nil
         end
 
@@ -11332,7 +10535,7 @@ do
 
             Video.Height = Height
             Holder.Size = UDim2.new(1, 0, 0, Height)
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Video:SetVideo(NewVideo: string)
@@ -11377,10 +10580,10 @@ do
             Video.Visible = Visible
 
             Holder.Visible = Video.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         Video.Holder = Holder
         Video.VideoFrame = VideoFrameInstance
@@ -11406,7 +10609,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Options[Idx] = nil
         end
 
@@ -11448,14 +10651,14 @@ do
 
         Passthrough.Instance.Parent = Holder
 
-        QueueResize(Groupbox)
+        Groupbox:Resize()
 
         function Passthrough:SetHeight(Height: number)
             assert(typeof(Height) == "number" and Height > 0, "Height must be a number greater than 0.")
 
             Passthrough.Height = Height
             Holder.Size = UDim2.new(1, 0, 0, Height)
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Passthrough:SetInstance(Instance: Instance)
@@ -11477,7 +10680,7 @@ do
             Passthrough.Visible = Visible
 
             Holder.Visible = Passthrough.Visible
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         Passthrough.Holder = Holder
@@ -11503,7 +10706,7 @@ do
                 table.remove(Groupbox.Elements, ElemIdx)
             end
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Options[Idx] = nil
         end
 
@@ -11549,7 +10752,7 @@ do
 
         function Depbox:Resize()
             DepboxContainer.Size = UDim2.new(1, 0, 0, DepboxList.AbsoluteContentSize.Y / Library.DPIScale)
-            QueueResize(Groupbox)
+            Groupbox:Resize()
         end
 
         function Depbox:Update(CancelSearch)
@@ -11587,9 +10790,11 @@ do
             Depbox.Visible = true
             DepboxContainer.Visible = true
             if not Library.Searching then
-                QueueResize(Depbox)
+                task.defer(function()
+                    Depbox:Resize()
+                end)
             elseif not CancelSearch then
-                QueueSearchUpdate()
+                Library:UpdateSearch(Library.SearchText)
             end
         end
 
@@ -11598,7 +10803,7 @@ do
                 return
             end
 
-            QueueResize(Depbox)
+            Depbox:Resize()
         end))
 
         function Depbox:SetupDependencies(Dependencies)
@@ -11613,7 +10818,7 @@ do
         end
 
         table.insert(Depbox.Connections, DepboxContainer:GetPropertyChangedSignal("Visible"):Connect(function()
-            QueueResize(Depbox)
+            Depbox:Resize()
         end))
 
         setmetatable(Depbox, BaseGroupbox)
@@ -11759,7 +10964,7 @@ do
                 DepGroupboxContainer.Visible = true
                 DepGroupbox:Resize()
             elseif not CancelSearch then
-                QueueSearchUpdate()
+                Library:UpdateSearch(Library.SearchText)
             end
         end
 
@@ -11855,21 +11060,16 @@ function Library:SetBackgroundImage(Image: string | number)
     Library:UpdateColorsUsingRegistry()
 end
 
-local function GetNotifySide(): (boolean, boolean)
-    local Side = tostring(Library.NotifySide):lower()
-    return Side:find("left") ~= nil, Side:find("bottom") ~= nil
-end
-
 function Library:UpdateNotificationPositions(Snap: boolean?)
-    local IsLeft, IsBottom = GetNotifySide()
-    local XScale, YScale, YSign = IsLeft and 0 or 1, IsBottom and 1 or 0, IsBottom and -1 or 1
+    local IsLeft = Library.NotifySide:lower() == "left"
+    local XScale = IsLeft and 0 or 1
     local RunningY = 0
 
     for _, FakeBackground in NotifyOrder do
         local Data = Library.Notifications[FakeBackground]
         if not (Data and FakeBackground.Parent) then continue end
 
-        local Target = UDim2.new(XScale, 0, YScale, RunningY * YSign)
+        local Target = UDim2.new(XScale, 0, 0, RunningY)
         if Snap or not Data.PositionInitialized then
             FakeBackground.Position = Target
             Data.PositionInitialized = true
@@ -11884,17 +11084,21 @@ function Library:UpdateNotificationPositions(Snap: boolean?)
     end
 end
 
-function Library:SetNotifySide(Side: "Left" | "Right" | "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight" | string)
+function Library:SetNotifySide(Side: string)
     Library.NotifySide = Side
 
-    local IsLeft, IsBottom = GetNotifySide()
-    local Anchor = Vector2.new(IsLeft and 0 or 1, IsBottom and 1 or 0)
-    NotificationArea.AnchorPoint = Anchor
-    NotificationArea.Position = UDim2.new(Anchor.X, IsLeft and 6 or -6, Anchor.Y, IsBottom and -6 or 6)
+    local IsLeft = Side:lower() == "left"
+    if IsLeft then
+        NotificationArea.AnchorPoint = Vector2.new(0, 0)
+        NotificationArea.Position = UDim2.fromOffset(6, 6)
+    else
+        NotificationArea.AnchorPoint = Vector2.new(1, 0)
+        NotificationArea.Position = UDim2.new(1, -6, 0, 6)
+    end
 
     for FakeBackground in Library.Notifications do
         if not (FakeBackground and FakeBackground.Parent) then continue end
-        FakeBackground.AnchorPoint = Anchor
+        FakeBackground.AnchorPoint = if IsLeft then Vector2.new(0, 0) else Vector2.new(1, 0)
     end
 
     if Library.UpdateNotificationPositions then
@@ -11945,9 +11149,8 @@ function Library:Notify(...)
         end)
     end
 
-    local IsLeft, IsBottom = GetNotifySide()
     local FakeBackground = New("Frame", {
-        AnchorPoint = Vector2.new(IsLeft and 0 or 1, IsBottom and 1 or 0),
+        AnchorPoint = Library.NotifySide:lower() == "left" and Vector2.new(0, 0) or Vector2.new(1, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
         Size = UDim2.fromOffset(0, 0),
@@ -11958,7 +11161,7 @@ function Library:Notify(...)
     local Holder = New("Frame", {
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundColor3 = "MainColor",
-        Position = IsLeft and UDim2.new(-1, -8, 0, 0) or UDim2.new(1, 8, 0, 0),
+        Position = Library.NotifySide:lower() == "left" and UDim2.new(-1, -8, 0, 0) or UDim2.new(1, 8, 0, 0),
         Size = UDim2.new(1, 0, 0, 0),
         ZIndex = 5,
         Parent = FakeBackground,
@@ -12213,7 +11416,7 @@ function Library:Notify(...)
 
         TweenService
             :Create(Holder, Library.NotifyTweenInfo, {
-                Position = GetNotifySide() and UDim2.new(-1, -8, 0, -2) or UDim2.new(1, 8, 0, -2),
+                Position = Library.NotifySide:lower() == "left" and UDim2.new(-1, -8, 0, -2) or UDim2.new(1, 8, 0, -2),
             })
             :Play()
 
@@ -12326,11 +11529,6 @@ function Library:CreateWindow(WindowInfo)
     end
     WindowInfo.CornerRadius = math.min(WindowInfo.CornerRadius, 20)
 
-    --// Glass \\--
-    if WindowInfo.Glass ~= nil then
-        Library:SetGlassStyle(WindowInfo.Glass)
-    end
-
     local TabButtonsStyle = WindowInfo.TabButtonsStyle
 
     --// Old Naming \\--
@@ -12393,6 +11591,8 @@ function Library:CreateWindow(WindowInfo)
     local InitialLeftWidth = math.ceil(WindowInfo.Size.X.Offset * 0.3)
     local IsCompact = WindowInfo.SidebarCompacted
     local LastExpandedWidth = InitialLeftWidth
+    local AutoCompacted = false
+    local UpdateResponsiveLayout = function() end
     local RefreshWindowTitleSize
 
     do
@@ -12651,8 +11851,7 @@ function Library:CreateWindow(WindowInfo)
                 Parent = MainFrame,
             })
         )
-        local OutlineStroke, ShadowStroke = Library:AddOutline(MainFrame)
-        Library:ApplyGlassToWindow(MainFrame, WindowInfo, OutlineStroke, ShadowStroke)
+        Library:AddOutline(MainFrame)
         Library:MakeLine(MainFrame, {
             Position = UDim2.fromOffset(0, 48),
             Size = UDim2.new(1, 0, 0, 1),
@@ -12976,6 +12175,7 @@ function Library:CreateWindow(WindowInfo)
             })
 
             Library:MakeResizable(MainFrame, ResizeButton, function()
+                UpdateResponsiveLayout()
                 for _, Tab in Library.Tabs do
                     Tab:Resize(true)
                 end
@@ -13295,12 +12495,49 @@ function Library:CreateWindow(WindowInfo)
         Window:SetSidebarWidth(State and WindowInfo.SidebarCompactWidth or LastExpandedWidth)
     end
 
+    --// Responsive: automatically compact the sidebar once the window becomes narrow.
+    --// Icons stay visible, tab labels are hidden (ApplyCompact handles the visuals). \\--
+    function Window:UpdateResponsiveLayout()
+        if not WindowInfo.ResponsiveLayout then
+            return
+        end
+
+        local WindowWidth = MainFrame.Size.X.Offset
+        local ShouldCompact = WindowInfo.EnableCompacting
+            and WindowWidth < WindowInfo.CompactBreakpoint
+            and (WindowWidth - WindowInfo.MinContainerWidth - 1) >= WindowInfo.SidebarCompactWidth
+
+        if ShouldCompact and not AutoCompacted then
+            if not Window:IsSidebarCompacted() then
+                AutoCompacted = true
+                Window:SetCompact(true)
+            end
+        elseif AutoCompacted and not ShouldCompact then
+            AutoCompacted = false
+            Window:SetCompact(false)
+        end
+    end
+
+    UpdateResponsiveLayout = function()
+        Window:UpdateResponsiveLayout()
+    end
+
+    --// Responsive: re-evaluate the layout whenever the window size changes for any reason \\--
+    Library:GiveSignal(MainFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        UpdateResponsiveLayout()
+        for _, Tab in Library.Tabs do
+            if Tab.RefreshSides then
+                Tab:RefreshSides()
+            end
+        end
+    end))
+
     function Window:GetSidebarWidth()
         return Tabs.Size.X.Offset
     end
 
     function Window:SetSidebarWidth(Width)
-        Width = math.clamp(Width, 48, MainFrame.Size.X.Offset - WindowInfo.MinContainerWidth - 1)
+        Width = math.clamp(Width, 48, math.max(48, MainFrame.Size.X.Offset - WindowInfo.MinContainerWidth - 1))
 
         DividerLine.Position = UDim2.fromOffset(Width, 0)
 
@@ -13317,12 +12554,18 @@ function Library:CreateWindow(WindowInfo)
         if not IsCompact then
             LastExpandedWidth = Width
         end
+
+        --// Responsive: the page area width changed, so refresh the groupbox column layout \\--
+        for _, Tab in Library.Tabs do
+            if Tab.RefreshSides then
+                Tab:RefreshSides()
+            end
+        end
     end
 
     function Window:ShowTabInfo(Name, Description)
         CurrentTabLabel.Text = Name
-        CurrentTabDescription.Text = Description or ""
-        CurrentTabDescription.Visible = typeof(Description) == "string" and Description ~= ""
+        CurrentTabDescription.Text = Description
 
         if IsDefaultSearchbarSize then
             SearchBox.Size = UDim2.fromScale(0.5, 1)
@@ -13337,13 +12580,12 @@ function Library:CreateWindow(WindowInfo)
         end
     end
 
-    local function CreateTab(ParentTab, ...)
+    function Window:AddTab(...)
         local Name = nil
         local Icon = nil
         local Description = nil
         local Tooltip = nil
         local Order = nil
-        local HasSubTabs = false
 
         if select("#", ...) == 1 and typeof(...) == "table" then
             local Info = select(1, ...)
@@ -13352,7 +12594,6 @@ function Library:CreateWindow(WindowInfo)
             Description = Info.Description
             Tooltip = Info.Tooltip
             Order = Info.Order
-            HasSubTabs = Info.SubTabs == true and ParentTab == nil
         else
             Name = select(1, ...)
             Icon = select(2, ...)
@@ -13361,14 +12602,12 @@ function Library:CreateWindow(WindowInfo)
         end
 
         if not tonumber(Order) then
-            Order = if ParentTab then ParentTab.SubTabCount + 1 else #Tabs:GetChildren()
+            Order = #Tabs:GetChildren()
         end
 
-        local TabKey = if ParentTab then ParentTab.Name .. "/" .. Name else Name
-
         local TabButton: TextButton
+        local TabHighlight: Frame
         local TabIndicator
-        local TabStroke
         local TabLabel
         local TabIcon
 
@@ -13376,92 +12615,42 @@ function Library:CreateWindow(WindowInfo)
         local TabLeft
         local TabRight
 
-        local SubTabBar
-        local SubTabHolder
-
         Icon = Library:GetCustomIcon(Icon)
-        if ParentTab then
+        local HighlightInsetX = TabButtonsStyle.HighlightInsetX or 6
+        local HighlightInsetY = TabButtonsStyle.HighlightInsetY or 5
+        local HighlightCornerRadius = TabButtonsStyle.HighlightCornerRadius or 6
+        local IndicatorOffset = TabButtonsStyle.IndicatorOffset or 2
+        do
             TabButton = New("TextButton", {
-                AutomaticSize = Enum.AutomaticSize.X,
-                BackgroundColor3 = "MainColor",
-                LayoutOrder = Order,
-                Size = UDim2.fromScale(0, 1),
-                Text = "",
-                Parent = ParentTab.SubTabBar,
-            })
-            table.insert(
-                Library.Corners,
-                New("UICorner", {
-                    CornerRadius = UDim.new(0, Library.CornerRadius / 2),
-                    Parent = TabButton,
-                })
-            )
-
-            TabStroke = New("UIStroke", {
-                Color = "OutlineColor",
-                Parent = TabButton,
-            })
-            Library:AddToRegistry(TabStroke, {
-                Color = function()
-                    return if ParentTab.ActiveSubTab and ParentTab.ActiveSubTab.Button == TabButton then Library.Scheme.AccentColor else Library.Scheme.OutlineColor
-                end,
-            })
-
-            New("UIPadding", {
-                PaddingLeft = UDim.new(0, 8),
-                PaddingRight = UDim.new(0, 8),
-                Parent = TabButton,
-            })
-            New("UIListLayout", {
-                FillDirection = Enum.FillDirection.Horizontal,
-                HorizontalAlignment = Enum.HorizontalAlignment.Center,
-                Padding = UDim.new(0, 6),
-                SortOrder = Enum.SortOrder.LayoutOrder,
-                VerticalAlignment = Enum.VerticalAlignment.Center,
-                Parent = TabButton,
-            })
-
-            if Icon then
-                TabIcon = Library:CreateIcon(Icon, {
-                    ImageColor3 = Icon.Custom and "WhiteColor" or "AccentColor",
-                    ImageTransparency = 0.5,
-                    LayoutOrder = 1,
-                    Size = UDim2.fromOffset(16, 16),
-                    Parent = TabButton,
-                })
-            end
-
-            TabLabel = New("TextLabel", {
-                AutomaticSize = Enum.AutomaticSize.X,
-                BackgroundTransparency = 1,
-                LayoutOrder = 2,
-                Size = UDim2.fromOffset(0, 16),
-                Text = Name,
-                TextSize = 14,
-                TextTransparency = 0.5,
-                Parent = TabButton,
-            })
-        else
-            TabButton = New("TextButton", {
-                BackgroundColor3 = "MainColor",
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 40),
                 Text = "",
+                AutoButtonColor = false,
                 LayoutOrder = Order,
                 Parent = Tabs,
             })
-            New("UICorner", {
-                CornerRadius = UDim.new(0, TabButtonsStyle.CornerRadius),
+
+            --// Selection highlight: smaller rounded block inset inside the tab button \--
+            TabHighlight = New("Frame", {
+                BackgroundColor3 = "MainColor",
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(HighlightInsetX, HighlightInsetY),
+                Size = UDim2.new(1, -HighlightInsetX * 2, 1, -HighlightInsetY * 2),
                 Parent = TabButton,
             })
+            New("UICorner", {
+                CornerRadius = UDim.new(0, HighlightCornerRadius),
+                Parent = TabHighlight,
+            })
 
+            --// Accent line indicator beside the sidebar icon \--
             if TabButtonsStyle.Indicator then
                 TabIndicator = New("Frame", {
-                    AnchorPoint = Vector2.new(1, 0.5),
+                    AnchorPoint = Vector2.new(0, 0.5),
                     BackgroundColor3 = "AccentColor",
                     BackgroundTransparency = 1,
-                    Position = UDim2.new(0, -2, 0.5, 0),
-                    Size = UDim2.fromOffset(TabButtonsStyle.IndicatorWidth, TabButtonsStyle.IndicatorHeight),
+                    Position = UDim2.new(0, IndicatorOffset, 0.5, 0),
+                    Size = UDim2.fromOffset(TabButtonsStyle.IndicatorWidth or 3, TabButtonsStyle.IndicatorHeight or 22),
                     Parent = TabButton,
                 })
 
@@ -13510,55 +12699,16 @@ function Library:CreateWindow(WindowInfo)
                 Padding = ButtonPadding,
                 Icon = TabIcon,
             })
-        end
 
-        --// Tab Container \\--
-        TabContainer = New("Frame", {
-            BackgroundTransparency = 1,
-            Position = UDim2.fromScale(0, 0),
-            Size = UDim2.fromScale(1, 1),
-            Visible = false,
-            Parent = if ParentTab then ParentTab.SubTabHolder else Container,
-        })
-
-        if HasSubTabs then
-            SubTabBar = New("ScrollingFrame", {
-                AutomaticCanvasSize = Enum.AutomaticSize.X,
+            --// Tab Container \\--
+            TabContainer = New("Frame", {
                 BackgroundTransparency = 1,
-                CanvasSize = UDim2.fromScale(0, 0),
-                Position = UDim2.fromOffset(2, 5),
-                ScrollBarThickness = 0,
-                ScrollingDirection = Enum.ScrollingDirection.X,
-                Size = UDim2.new(1, -4, 0, 30),
-                Parent = TabContainer,
-            })
-            New("UIListLayout", {
-                FillDirection = Enum.FillDirection.Horizontal,
-                Padding = UDim.new(0, 8),
-                SortOrder = Enum.SortOrder.LayoutOrder,
-                Parent = SubTabBar,
-            })
-            New("UIPadding", {
-                PaddingBottom = UDim.new(0, 3),
-                PaddingLeft = UDim.new(0, 1),
-                PaddingRight = UDim.new(0, 1),
-                PaddingTop = UDim.new(0, 3),
-                Parent = SubTabBar,
+                Position = UDim2.fromScale(0, 0),
+                Size = UDim2.fromScale(1, 1),
+                Visible = false,
+                Parent = Container,
             })
 
-            Library:MakeLine(TabContainer, {
-                Position = UDim2.fromOffset(-6, 40),
-                Size = UDim2.new(1, 12, 0, 1),
-            })
-
-            SubTabHolder = New("Frame", {
-                BackgroundTransparency = 1,
-                ClipsDescendants = true,
-                Position = UDim2.fromOffset(0, 41),
-                Size = UDim2.new(1, 0, 1, -41),
-                Parent = TabContainer,
-            })
-        else
             TabLeft = New("ScrollingFrame", {
                 AutomaticCanvasSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
@@ -13640,15 +12790,14 @@ function Library:CreateWindow(WindowInfo)
             Destroyed = false,
 
             Window = Window,
-            ParentTab = ParentTab,
-            IsSubTab = ParentTab ~= nil,
-
             Button = TabButton,
             Container = TabContainer,
             Sides = {
                 TabLeft,
                 TabRight,
             },
+            SingleColumn = false,
+            RightChildren = {},
             WarningBox = {
                 IsNormal = false,
                 LockSize = false,
@@ -13660,16 +12809,6 @@ function Library:CreateWindow(WindowInfo)
             Groupboxes = {},
             Tabboxes = {},
             DependencyGroupboxes = {},
-
-            --// Sub Tabs \\--
-            HasSubTabs = HasSubTabs,
-            SubTabBar = SubTabBar,
-            SubTabHolder = SubTabHolder,
-
-            SubTabs = {},
-            SubTabCount = 0,
-            ActiveSubTab = nil,
-            PreviousSubTab = nil,
         }
 
         --// Warning Box \\--
@@ -13778,7 +12917,7 @@ function Library:CreateWindow(WindowInfo)
 
             New("UIStroke", {
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
-                Color = GetTextStrokeColor,
+                Color = "DarkColor",
                 LineJoinMode = Enum.LineJoinMode.Miter,
                 Parent = WarningText,
             })
@@ -13786,10 +12925,6 @@ function Library:CreateWindow(WindowInfo)
 
         --// Tab Handlers \\--
         function Tab:UpdateWarningBox(Info)
-            if HasSubTabs then
-                error(string.format("Tab '%s' uses SubTabs, update the warning box of a subtab instead", Name))
-            end
-
             if typeof(Info.IsNormal) == "boolean" then
                 Tab.WarningBox.IsNormal = Info.IsNormal
             end
@@ -13818,26 +12953,49 @@ function Library:CreateWindow(WindowInfo)
             WarningStroke.Color = Library.Registry[WarningStroke].Color()
         end
 
-        function Tab:RefreshSides()
-            if HasSubTabs then
-                if Tab.ActiveSubTab then
-                    Tab.ActiveSubTab:RefreshSides()
-                end
-
+        --// Responsive: stack the two groupbox columns into one column on narrow page areas.
+        --// Right column boxes are re-parented into the left column and restored afterwards. \\--
+        function Tab:ApplySingleColumn(Single)
+            Single = Single == true
+            if Tab.SingleColumn == Single then
                 return
             end
+            Tab.SingleColumn = Single
 
-            local Offset = WarningBoxHolder.Visible and WarningBox.Size.Y.Offset + 8 or 0
-            local Width = TabContainer.AbsoluteSize.X / Library.DPIScale
-            local LeftWidth = math.floor(Width / 2 - 3)
-
-            TabLeft.Position = UDim2.fromOffset(0, Offset)
-            TabLeft.Size = UDim2.new(0, LeftWidth, 1, -Offset)
-
-            TabRight.Position = UDim2.new(1, 0, 0, Offset)
-            TabRight.Size = UDim2.new(0, Width - LeftWidth - 6, 1, -Offset)
+            if Single then
+                for _, Child in Tab.RightChildren do
+                    if Child.Parent then
+                        Child.Parent = TabLeft
+                    end
+                end
+                TabRight.Visible = false
+            else
+                for _, Child in Tab.RightChildren do
+                    if Child.Parent then
+                        Child.Parent = TabRight
+                    end
+                end
+                TabRight.Visible = true
+            end
         end
-        table.insert(Tab.Connections, TabContainer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() Tab:RefreshSides() end))
+
+        function Tab:RefreshSides()
+            local Offset = WarningBoxHolder.Visible and WarningBox.Size.Y.Offset + 8 or 0
+
+            --// Responsive: a single column when the page area is narrower than the breakpoint \\--
+            local PageWidth = MainFrame.Size.X.Offset - Tabs.Size.X.Offset - 1
+            Tab:ApplySingleColumn(WindowInfo.ResponsiveLayout and PageWidth < WindowInfo.SingleColumnBreakpoint)
+
+            if Tab.SingleColumn then
+                TabLeft.Position = UDim2.new(0, 0, 0, Offset)
+                TabLeft.Size = UDim2.new(1, 0, 1, -Offset)
+            else
+                for _, Side in Tab.Sides do
+                    Side.Position = UDim2.new(Side.Position.X.Scale, 0, 0, Offset)
+                    Side.Size = UDim2.new(0.5, -3, 1, -Offset)
+                end
+            end
+        end
 
         function Tab:Resize(ResizeWarningBox: boolean?)
             if ResizeWarningBox then
@@ -13882,8 +13040,11 @@ function Library:CreateWindow(WindowInfo)
                 AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
                 Size = UDim2.fromScale(1, 0),
-                Parent = if IsNested then ParentObj.Container else (Info.Side == 1 and TabLeft or TabRight),
+                Parent = if IsNested then ParentObj.Container else ((Tab.SingleColumn or Info.Side == 1) and TabLeft or TabRight),
             })
+            if not IsNested and Info.Side == 2 then
+                table.insert(Tab.RightChildren, BoxHolder)
+            end
             New("UIListLayout", {
                 Padding = UDim.new(0, 6),
                 Parent = BoxHolder,
@@ -14109,7 +13270,7 @@ function Library:CreateWindow(WindowInfo)
                 end
 
                 function Tab:Hide()
-                    Button.BackgroundTransparency = GlassSafeTransparency(Button, "BackgroundTransparency")
+                    Button.BackgroundTransparency = 0
 
                     if ButtonLabel then
                         ButtonLabel.TextTransparency = 0.5
@@ -14237,6 +13398,12 @@ function Library:CreateWindow(WindowInfo)
 
                 Tabbox.Destroyed = true
 
+                --// Responsive: stop tracking this box in the right column \\--
+                local RightIndex = table.find(Tab.RightChildren, BoxHolder)
+                if RightIndex then
+                    table.remove(Tab.RightChildren, RightIndex)
+                end
+
                 if Tabbox.Connections then
                     for _, Connection in Tabbox.Connections do
                         Connection:Disconnect()
@@ -14267,13 +13434,7 @@ function Library:CreateWindow(WindowInfo)
             return Tabbox
         end
 
-        Tab.AddTabbox = function(self, Info)
-            if HasSubTabs then
-                error(string.format("Tab '%s' uses SubTabs, add tabboxes to a subtab instead", Name))
-            end
-
-            return AddTabbox(self, Info)
-        end
+        Tab.AddTabbox = AddTabbox
 
         --// Deprecated - Use Tab:AddTabbox instead.
         function Tab:AddLeftTabbox(Name)
@@ -14286,10 +13447,6 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:AddGroupbox(Info)
-            if HasSubTabs then
-                error(string.format("Tab '%s' uses SubTabs, add groupboxes to a subtab instead", Name))
-            end
-
             Info = Library:Validate(Info, Templates.Groupbox)
 
             if typeof(Info.Side) == "string" then
@@ -14305,8 +13462,11 @@ function Library:CreateWindow(WindowInfo)
                 AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
                 Size = UDim2.fromScale(1, 0),
-                Parent = (Info.Side == 1) and TabLeft or TabRight,
+                Parent = (Tab.SingleColumn or Info.Side == 1) and TabLeft or TabRight,
             })
+            if Info.Side == 2 then
+                table.insert(Tab.RightChildren, BoxHolder)
+            end
             local BoxHolderList = New("UIListLayout", {
                 Padding = UDim.new(0, 6),
                 Parent = BoxHolder,
@@ -14492,14 +13652,11 @@ function Library:CreateWindow(WindowInfo)
             end
             Groupbox.RefreshBoxHolderLayout = RefreshBoxHolderLayout
 
-            function Groupbox:Resize(Instant: boolean?)
+            function Groupbox:Resize()
                 if ResizeTween then
                     StopTween(ResizeTween, true)
                     ResizeTween = nil
                 end
-
-                local CanAnimate = not Instant and Groupbox.LaidOut and (Groupbox.PoppedOut or IsTabShown(Tab))
-                Groupbox.LaidOut = true
 
                 local TopSize = (GroupboxTop.AbsoluteSize.Y / Library.DPIScale)
                 local ContentSize = (GroupboxList.AbsoluteContentSize.Y / Library.DPIScale) + 14
@@ -14518,19 +13675,23 @@ function Library:CreateWindow(WindowInfo)
                 GroupboxContainer.Size = UDim2.new(1, 0, 0, ContainerSize)
                 GroupboxLine.Visible = not Groupbox.Collapsed
 
-                if CanAnimate and Library.Animations and Library.Animations.Groupbox and GroupboxHolder.Size ~= TargetSize then
+                if Library.Animations and Library.Animations.Groupbox then
                     local TweenInfo = Library.GroupboxTweenInfo or TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
                     local Tween = TweenService:Create(GroupboxHolder, TweenInfo, { Size = TargetSize })
                     ResizeTween = Tween
 
-                    Tween.Completed:Once(function()
+                    local Connection; Connection = Library:GiveSignal(Tween.Completed:Once(function()
+                        if Connection then
+                            Connection:Disconnect()
+                        end
+
                         if ResizeTween == Tween then
                             StopTween(ResizeTween, true)
                             ResizeTween = nil
                         end
 
                         RefreshBoxHolderLayout()
-                    end)
+                    end))
 
                     Tween:Play()
                 else
@@ -14544,15 +13705,14 @@ function Library:CreateWindow(WindowInfo)
                     return
                 end
 
-                QueueResize(Groupbox)
+                Groupbox:Resize()
             end))
 
             function Groupbox:SetDescription(Description: string | nil)
-                Groupbox.Description = Description
                 GroupboxDescription.Text = Description or ""
                 GroupboxDescription.Visible = (Description ~= nil)
 
-                QueueResize(Groupbox)
+                Groupbox:Resize()
             end
 
             function Groupbox:SetCollapsed(Collapsed: boolean)
@@ -14572,19 +13732,23 @@ function Library:CreateWindow(WindowInfo)
                     local Tween = TweenService:Create(GroupboxCollapseArrow, TweenInfo, { Rotation = TargetRotation })
                     CollapseArrowTween = Tween
 
-                    Tween.Completed:Once(function()
+                    local Connection; Connection = Library:GiveSignal(Tween.Completed:Connect(function()
+                        if Connection then
+                            Connection:Disconnect()
+                        end
+
                         if CollapseArrowTween == Tween then
                             StopTween(CollapseArrowTween, true)
                             CollapseArrowTween = nil
                         end
-                    end)
+                    end))
 
                     Tween:Play()
                 else
                     GroupboxCollapseArrow.Rotation = TargetRotation
                 end
 
-                QueueResize(Groupbox)
+                Groupbox:Resize()
             end
 
             function Groupbox:ToggleCollapsed()
@@ -14599,7 +13763,7 @@ function Library:CreateWindow(WindowInfo)
                 end
 
                 Groupbox.MaxHeight = MaxHeight
-                QueueResize(Groupbox)
+                Groupbox:Resize()
             end
 
             Library:MakeBoxPopOut(Groupbox, {
@@ -14623,7 +13787,7 @@ function Library:CreateWindow(WindowInfo)
                 end,
                 After = function()
                     GroupboxCollapseArrow.Visible = Info.DisableCollapsing ~= true
-                    QueueResize(Groupbox)
+                    Groupbox:Resize()
                 end
             })
 
@@ -14633,6 +13797,12 @@ function Library:CreateWindow(WindowInfo)
                 end
 
                 Groupbox.Destroyed = true
+
+                --// Responsive: stop tracking this box in the right column \\--
+                local RightIndex = table.find(Tab.RightChildren, BoxHolder)
+                if RightIndex then
+                    table.remove(Tab.RightChildren, RightIndex)
+                end
 
                 if ResizeTween then
                     StopTween(ResizeTween, true)
@@ -14679,7 +13849,7 @@ function Library:CreateWindow(WindowInfo)
                 SyncPopOutVisibility(Groupbox)
 
                 if Visible == true and Library.Searching then
-                    QueueSearchUpdate()
+                    Library:UpdateSearch(Library.SearchText)
                 end
             end
 
@@ -14700,7 +13870,7 @@ function Library:CreateWindow(WindowInfo)
             Groupbox.AddTabbox = AddTabbox
             setmetatable(Groupbox, BaseGroupbox)
 
-            QueueResize(Groupbox)
+            Groupbox:Resize()
             Tab.Groupboxes[Info.Name] = Groupbox
 
             if Info.Visible == false then
@@ -14724,16 +13894,8 @@ function Library:CreateWindow(WindowInfo)
             return Tab:AddGroupbox({ Side = 2, Name = Name, IconName = IconName, Visible = Visible, Collapsed = Collapsed, DisableCollapsing = DisableCollapsing })
         end
 
-        local function IsActive()
-            if ParentTab then
-                return ParentTab.ActiveSubTab == Tab
-            end
-
-            return Library.ActiveTab == Tab
-        end
-
         function Tab:Hover(Hovering)
-            if IsActive() then
+            if Library.ActiveTab == Tab then
                 return
             end
 
@@ -14745,93 +13907,7 @@ function Library:CreateWindow(WindowInfo)
             end
         end
 
-        function Tab:UpdateTabInfo()
-            local SubTab = Tab.ActiveSubTab
-            if SubTab then
-                local Title = string.format('<font transparency="0.5">%s /</font> <b>%s</b>', Name, SubTab.Name)
-                Window:ShowTabInfo(Title, SubTab.Description or Description)
-            elseif Description then
-                Window:ShowTabInfo(Name, Description)
-            else
-                Window:HideTabInfo()
-            end
-        end
-
-        local function SetButtonActive(Active: boolean)
-            if TabStroke then
-                local StrokeTween = TweenService:Create(TabStroke, Library.TweenInfo, {
-                    Color = Active and Library.Scheme.AccentColor or Library.Scheme.OutlineColor,
-                })
-
-                local Connection; Connection = StrokeTween.Completed:Connect(function(PlaybackState)
-                    Connection:Disconnect()
-                    if PlaybackState ~= Enum.PlaybackState.Completed or not Library.Registry[TabStroke] then
-                        return
-                    end
-
-                    TabStroke.Color = Library.Registry[TabStroke].Color()
-                end)
-
-                StrokeTween:Play()
-            else
-                TweenService:Create(TabButton, Library.TweenInfo, {
-                    BackgroundTransparency = Active and 0 or 1,
-                }):Play()
-            end
-            if TabIndicator then
-                TweenService:Create(TabIndicator, Library.TweenInfo, {
-                    BackgroundTransparency = Active and 0 or 1,
-                }):Play()
-            end
-            TweenService:Create(TabLabel, Library.TweenInfo, {
-                TextTransparency = Active and 0 or 0.5,
-            }):Play()
-            if TabIcon then
-                TweenIcon(TabIcon, { ImageTransparency = Active and 0 or 0.5 })
-            end
-        end
-
-        function Tab:Show(KeepParent: boolean?)
-            if ParentTab then
-                if ParentTab.ActiveSubTab == Tab then
-                    if not KeepParent and Library.ActiveTab ~= ParentTab then
-                        ParentTab:Show()
-                    end
-
-                    return
-                end
-
-                local ParentActive = Library.ActiveTab == ParentTab
-                if ParentTab.ActiveSubTab then
-                    ParentTab.ActiveSubTab:Hide()
-                end
-
-                ParentTab.ActiveSubTab = Tab
-                ParentTab.Sides = Tab.Sides
-                SetButtonActive(true)
-
-                if ParentActive then
-                    FlushTabLayout(Tab)
-                    Library:PlayTabAnimation(Tab, true, nil, ParentTab.PreviousSubTab)
-                    Tab:RefreshSides()
-                    ParentTab:UpdateTabInfo()
-
-                    if Library.Searching then
-                        Library:UpdateSearch(Library.SearchText)
-                    end
-                else
-                    TabContainer.Position = UDim2.fromScale(0, 0)
-                    TabContainer.Visible = true
-                    Tab:RefreshSides()
-
-                    if not KeepParent then
-                        ParentTab:Show()
-                    end
-                end
-
-                return
-            end
-
+        function Tab:Show()
             if Library.ActiveTab == Tab then
                 return
             end
@@ -14840,14 +13916,29 @@ function Library:CreateWindow(WindowInfo)
                 Library.ActiveTab:Hide()
             end
 
-            SetButtonActive(true)
-            Tab:UpdateTabInfo()
+            TweenService:Create(TabHighlight, Library.TweenInfo, {
+                BackgroundTransparency = 0,
+            }):Play()
+            if TabIndicator then
+                TweenService:Create(TabIndicator, Library.TweenInfo, {
+                    BackgroundTransparency = 0,
+                }):Play()
+            end
+            TweenService:Create(TabLabel, Library.TweenInfo, {
+                TextTransparency = 0,
+            }):Play()
+            if TabIcon then
+                TweenIcon(TabIcon, { ImageTransparency = 0 })
+            end
 
-            Library.ActiveTab = Tab
-            FlushTabLayout(Tab)
+            if Description then
+                Window:ShowTabInfo(Name, Description)
+            end
 
             Library:PlayTabAnimation(Tab, true)
             Tab:RefreshSides()
+
+            Library.ActiveTab = Tab
 
             if Library.Searching then
                 Library:UpdateSearch(Library.SearchText)
@@ -14855,18 +13946,22 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:Hide()
-            SetButtonActive(false)
+            TweenService:Create(TabHighlight, Library.TweenInfo, {
+                BackgroundTransparency = 1,
+            }):Play()
 
-            if ParentTab then
-                Library:PlayTabAnimation(Tab, false)
+            if TabIndicator then
+                TweenService:Create(TabIndicator, Library.TweenInfo, {
+                    BackgroundTransparency = 1,
+                }):Play()
+            end
 
-                ParentTab.PreviousSubTab = Tab
-                if ParentTab.ActiveSubTab == Tab then
-                    ParentTab.ActiveSubTab = nil
-                    ParentTab.Sides = {}
-                end
+            TweenService:Create(TabLabel, Library.TweenInfo, {
+                TextTransparency = 0.5,
+            }):Play()
 
-                return
+            if TabIcon then
+                TweenIcon(TabIcon, { ImageTransparency = 0.5 })
             end
 
             Library:PlayTabAnimation(Tab, false)
@@ -14879,36 +13974,9 @@ function Library:CreateWindow(WindowInfo)
         function Tab:SetVisible(Visible: boolean)
             TabButton.Visible = Visible
 
-            if Visible or not IsActive() then
-                return
+            if not Visible and Library.ActiveTab == Tab then
+                Tab:Hide()
             end
-
-            Tab:Hide()
-
-            if ParentTab then
-                for _, SubTab in ParentTab.SubTabs do
-                    if SubTab ~= Tab and SubTab.Button.Visible then
-                        SubTab:Show()
-                        break
-                    end
-                end
-            end
-        end
-
-        function Tab:AddSubTab(...)
-            if not HasSubTabs then
-                error(string.format("Tab '%s' was not created with SubTabs = true", Name))
-            end
-
-            local SubTab = CreateTab(Tab, ...)
-            Tab.SubTabCount += 1
-            table.insert(Tab.SubTabs, SubTab)
-
-            if not Tab.ActiveSubTab then
-                SubTab:Show(true)
-            end
-
-            return SubTab
         end
 
         function Tab:SetOrder(NewOrder: number)
@@ -14963,35 +14031,6 @@ function Library:CreateWindow(WindowInfo)
                 end
             end
 
-            for Index = #Tab.SubTabs, 1, -1 do
-                local SubTab = Tab.SubTabs[Index]
-                if SubTab and not SubTab.Destroyed then
-                    SubTab:Destroy()
-                end
-            end
-            table.clear(Tab.SubTabs)
-
-            if ParentTab then
-                local SubIndex = table.find(ParentTab.SubTabs, Tab)
-                if SubIndex then
-                    table.remove(ParentTab.SubTabs, SubIndex)
-                end
-
-                if ParentTab.ActiveSubTab == Tab then
-                    ParentTab.ActiveSubTab = nil
-                    ParentTab.Sides = {}
-
-                    local NextSubTab = ParentTab.SubTabs[1]
-                    if NextSubTab then
-                        NextSubTab:Show(true)
-                    end
-
-                    if Library.ActiveTab == ParentTab then
-                        ParentTab:UpdateTabInfo()
-                    end
-                end
-            end
-
             if TabContainer then
                 TabContainer:Destroy()
             end
@@ -15007,7 +14046,7 @@ function Library:CreateWindow(WindowInfo)
                 TabButton:Destroy()
             end
 
-            Library.Tabs[TabKey] = nil
+            Library.Tabs[Name] = nil
         end
 
         --// Execution \\--
@@ -15015,7 +14054,7 @@ function Library:CreateWindow(WindowInfo)
             Tab.TooltipTable = Library:AddTooltip(Tooltip, nil, TabButton)
         end
 
-        if not ParentTab and not Library.ActiveTab then
+        if not Library.ActiveTab then
             Tab:Show()
         end
 
@@ -15025,17 +14064,11 @@ function Library:CreateWindow(WindowInfo)
         TabButton.MouseLeave:Connect(function()
             Tab:Hover(false)
         end)
-        TabButton.MouseButton1Click:Connect(function()
-            Tab:Show()
-        end)
+        TabButton.MouseButton1Click:Connect(Tab.Show)
 
-        Library.Tabs[TabKey] = Tab
+        Library.Tabs[Name] = Tab
 
         return Tab
-    end
-
-    function Window:AddTab(...)
-        return CreateTab(nil, ...)
     end
 
     function Window:AddKeyTab(...)
@@ -15066,6 +14099,7 @@ function Library:CreateWindow(WindowInfo)
         Icon = Icon or "key"
 
         local TabButton: TextButton
+        local TabHighlight: Frame
         local TabIndicator
         local TabLabel
         local TabIcon
@@ -15073,27 +14107,41 @@ function Library:CreateWindow(WindowInfo)
         local TabContainer
 
         Icon = if Icon == "key" then KeyIcon else Library:GetCustomIcon(Icon)
+        local HighlightInsetX = TabButtonsStyle.HighlightInsetX or 6
+        local HighlightInsetY = TabButtonsStyle.HighlightInsetY or 5
+        local HighlightCornerRadius = TabButtonsStyle.HighlightCornerRadius or 6
+        local IndicatorOffset = TabButtonsStyle.IndicatorOffset or 2
         do
             TabButton = New("TextButton", {
-                BackgroundColor3 = "MainColor",
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 40),
                 Text = "",
+                AutoButtonColor = false,
                 LayoutOrder = Order,
                 Parent = Tabs,
             })
-            New("UICorner", {
-                CornerRadius = UDim.new(0, TabButtonsStyle.CornerRadius),
+
+            --// Selection highlight: smaller rounded block inset inside the tab button \--
+            TabHighlight = New("Frame", {
+                BackgroundColor3 = "MainColor",
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(HighlightInsetX, HighlightInsetY),
+                Size = UDim2.new(1, -HighlightInsetX * 2, 1, -HighlightInsetY * 2),
                 Parent = TabButton,
             })
+            New("UICorner", {
+                CornerRadius = UDim.new(0, HighlightCornerRadius),
+                Parent = TabHighlight,
+            })
 
+            --// Accent line indicator beside the sidebar icon \--
             if TabButtonsStyle.Indicator then
                 TabIndicator = New("Frame", {
-                    AnchorPoint = Vector2.new(1, 0.5),
+                    AnchorPoint = Vector2.new(0, 0.5),
                     BackgroundColor3 = "AccentColor",
                     BackgroundTransparency = 1,
-                    Position = UDim2.new(0, -2, 0.5, 0),
-                    Size = UDim2.fromOffset(TabButtonsStyle.IndicatorWidth, TabButtonsStyle.IndicatorHeight),
+                    Position = UDim2.new(0, IndicatorOffset, 0.5, 0),
+                    Size = UDim2.fromOffset(TabButtonsStyle.IndicatorWidth or 3, TabButtonsStyle.IndicatorHeight or 22),
                     Parent = TabButton,
                 })
 
@@ -15328,7 +14376,7 @@ function Library:CreateWindow(WindowInfo)
                 Library.ActiveTab:Hide()
             end
 
-            TweenService:Create(TabButton, Library.TweenInfo, {
+            TweenService:Create(TabHighlight, Library.TweenInfo, {
                 BackgroundTransparency = 0,
             }):Play()
 
@@ -15362,7 +14410,7 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:Hide()
-            TweenService:Create(TabButton, Library.TweenInfo, {
+            TweenService:Create(TabHighlight, Library.TweenInfo, {
                 BackgroundTransparency = 1,
             }):Play()
 
@@ -15459,6 +14507,7 @@ function Library:CreateWindow(WindowInfo)
         end
 
         local TabButton: TextButton
+        local TabHighlight: Frame
         local TabIndicator
         local TabLabel
         local TabIcon
@@ -15466,27 +14515,41 @@ function Library:CreateWindow(WindowInfo)
         local TabContainer
 
         Icon = Library:GetCustomIcon(Icon)
+        local HighlightInsetX = TabButtonsStyle.HighlightInsetX or 6
+        local HighlightInsetY = TabButtonsStyle.HighlightInsetY or 5
+        local HighlightCornerRadius = TabButtonsStyle.HighlightCornerRadius or 6
+        local IndicatorOffset = TabButtonsStyle.IndicatorOffset or 2
         do
             TabButton = New("TextButton", {
-                BackgroundColor3 = "MainColor",
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 40),
                 Text = "",
+                AutoButtonColor = false,
                 LayoutOrder = Order,
                 Parent = Tabs,
             })
-            New("UICorner", {
-                CornerRadius = UDim.new(0, TabButtonsStyle.CornerRadius),
+
+            --// Selection highlight: smaller rounded block inset inside the tab button \--
+            TabHighlight = New("Frame", {
+                BackgroundColor3 = "MainColor",
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(HighlightInsetX, HighlightInsetY),
+                Size = UDim2.new(1, -HighlightInsetX * 2, 1, -HighlightInsetY * 2),
                 Parent = TabButton,
             })
+            New("UICorner", {
+                CornerRadius = UDim.new(0, HighlightCornerRadius),
+                Parent = TabHighlight,
+            })
 
+            --// Accent line indicator beside the sidebar icon \--
             if TabButtonsStyle.Indicator then
                 TabIndicator = New("Frame", {
-                    AnchorPoint = Vector2.new(1, 0.5),
+                    AnchorPoint = Vector2.new(0, 0.5),
                     BackgroundColor3 = "AccentColor",
                     BackgroundTransparency = 1,
-                    Position = UDim2.new(0, -2, 0.5, 0),
-                    Size = UDim2.fromOffset(TabButtonsStyle.IndicatorWidth, TabButtonsStyle.IndicatorHeight),
+                    Position = UDim2.new(0, IndicatorOffset, 0.5, 0),
+                    Size = UDim2.fromOffset(TabButtonsStyle.IndicatorWidth or 3, TabButtonsStyle.IndicatorHeight or 22),
                     Parent = TabButton,
                 })
 
@@ -15595,7 +14658,7 @@ function Library:CreateWindow(WindowInfo)
                 Library.ActiveTab:Hide()
             end
 
-            TweenService:Create(TabButton, Library.TweenInfo, {
+            TweenService:Create(TabHighlight, Library.TweenInfo, {
                 BackgroundTransparency = 0,
             }):Play()
 
@@ -15627,7 +14690,7 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:Hide()
-            TweenService:Create(TabButton, Library.TweenInfo, {
+            TweenService:Create(TabHighlight, Library.TweenInfo, {
                 BackgroundTransparency = 1,
             }):Play()
 
@@ -16211,6 +15274,31 @@ function Library:CreateWindow(WindowInfo)
         return Dialog
     end
 
+    local GuiProperties = { "BackgroundTransparency" }
+    local ImageProperties = { "BackgroundTransparency", "ImageTransparency" }
+    local TextProperties = { "BackgroundTransparency", "TextTransparency" }
+    local StrokeProperties = { "Transparency" }
+
+    local function FadeInstance(Desc, Properties)
+        local Cache = TransparencyCache[Desc]
+        if not Cache then
+            Cache = {}
+            TransparencyCache[Desc] = Cache
+        end
+
+        for _, Prop in Properties do
+            if not Library.Toggled then
+                Cache[Prop] = Desc[Prop]
+            end
+
+            if Cache[Prop] ~= nil and Cache[Prop] ~= 1 then
+                TweenService:Create(Desc, Library.WindowAnimationInfo, {
+                    [Prop] = Library.Toggled and Cache[Prop] or 1,
+                }):Play()
+            end
+        end
+    end
+
     function Window:Toggle(Value: boolean?)
         if Fading then
             return
@@ -16233,36 +15321,42 @@ function Library:CreateWindow(WindowInfo)
         end
 
         if Library.Animations and Library.Animations.ToggleWindow == true then
-            local Toggled = Library.Toggled
+            local FadeTime = Library.WindowAnimationInfo.Time
             Fading = true
 
-            local FadeGroup = New("CanvasGroup", {
-                BackgroundTransparency = 1,
-                GroupTransparency = Toggled and 1 or 0,
-                Name = "MainFade",
-                Size = UDim2.fromScale(1, 1),
-                ZIndex = MainFrame.ZIndex,
-                Parent = ScreenGui,
-            })
+            if Library.Toggled then
+                MainFrame.Visible = true
+            end
 
-            MainFrame.Visible = true
-            MainFrame.Parent = FadeGroup
+            if Library.Toggled then
+                FadeInstance(MainFrame, { "BackgroundTransparency" })
+                task.wait(FadeTime / 2)
+            else
+                task.delay(FadeTime / 2, FadeInstance, MainFrame, { "BackgroundTransparency" })
+            end
 
-            task.spawn(function()
-                RunService.Heartbeat:Wait()
-                RunService.Heartbeat:Wait()
-
-                TweenService:Create(FadeGroup, Library.WindowAnimationInfo, { GroupTransparency = Toggled and 0 or 1 }):Play()
-                task.wait(Library.WindowAnimationInfo.Time)
-
-                Fading = false
-                if Library.Unloaded then
-                    return
+            for _, Instance in MainFrame:GetDescendants() do
+                if Instance == TopBar then
+                    continue
                 end
 
+                if Instance:IsA("GuiObject") then
+                    local ClassName = Instance.ClassName
+                    if ClassName == "ImageLabel" or ClassName == "ImageButton" then
+                        FadeInstance(Instance, ImageProperties)
+                    elseif ClassName == "TextLabel" or ClassName == "TextBox" or ClassName == "TextButton" then
+                        FadeInstance(Instance, TextProperties)
+                    else
+                        FadeInstance(Instance, GuiProperties)
+                    end
+                elseif Instance.ClassName == "UIStroke" then
+                    FadeInstance(Instance, StrokeProperties)
+                end
+            end
+
+            task.delay(FadeTime, function()
                 MainFrame.Visible = Library.Toggled
-                MainFrame.Parent = ScreenGui
-                FadeGroup:Destroy()
+                Fading = false
             end)
         else
             MainFrame.Visible = Library.Toggled
@@ -16389,16 +15483,58 @@ function Library:CreateWindow(WindowInfo)
     if WindowInfo.EnableCompacting and WindowInfo.SidebarCompacted then
         Window:SetSidebarWidth(WindowInfo.SidebarCompactWidth)
     end
+
+    --// Responsive: apply the responsive layout for the initial window size \\--
+    Window:UpdateResponsiveLayout()
     if WindowInfo.AutoShow and not Library.ActiveLoading then
         task.spawn(Library.Toggle)
     end
 
+    --// Mobile Buttons \\--
     if Library.IsMobile then
-        local ToggleButton = Library:AddDraggableButton("Toggle", function()
-            Library:Toggle()
-        end, true)
+        local ButtonSize = 44
 
-        local LockButton = Library:AddDraggableButton("Lock", function(self)
+        local ToggleButton, LockButton
+
+        --// The toggle button is round and carries the same logo as the window icon \\--
+        if WindowInfo.Icon then
+            local CustomIcon = Library:GetCustomIcon(WindowInfo.Icon)
+
+            ToggleButton = Library:AddDraggableImageButton({
+                Icon = WindowInfo.Icon,
+                IconSize = math.floor(ButtonSize * 0.55),
+                Size = ButtonSize,
+                Circle = true,
+                Callback = function()
+                    Library:Toggle()
+                end,
+            })
+
+            --// Custom assets must not be tinted, mirroring the window title bar icon behaviour \\--
+            if CustomIcon and CustomIcon.Custom then
+                for _, Child in ToggleButton.Button:GetChildren() do
+                    if Child:IsA("ImageLabel") then
+                        Child.ImageColor3 = Library.Scheme.WhiteColor
+
+                        if Library.Registry[Child] then
+                            Library.Registry[Child].ImageColor3 = "WhiteColor"
+                        end
+                    end
+                end
+            end
+        else
+            ToggleButton = Library:AddDraggableButton({
+                Text = tostring(WindowInfo.Title):sub(1, 1),
+                Size = ButtonSize,
+                Circle = true,
+                Callback = function()
+                    Library:Toggle()
+                end,
+            })
+            ToggleButton.Button.TextSize = 20
+        end
+
+        LockButton = Library:AddDraggableButton("Lock", function(self)
             Library.CantDragForced = not Library.CantDragForced
             self:SetText(Library.CantDragForced and "Unlock" or "Lock")
         end, true)
@@ -16408,19 +15544,72 @@ function Library:CreateWindow(WindowInfo)
             ToggleButton.Button.Position = UDim2.new(1, -6, 0, 6)
 
             LockButton.Button.AnchorPoint = Vector2.new(1, 0)
-            LockButton.Button.Position = UDim2.new(1, -(ToggleButton.Button.Size.X.Offset + 12), 0, 6)
+            LockButton.Button.Position = UDim2.new(1, -(ButtonSize + 12), 0, 6)
         else
             ToggleButton.Button.AnchorPoint = Vector2.new(0, 0)
             ToggleButton.Button.Position = UDim2.fromOffset(6, 6)
 
             LockButton.Button.AnchorPoint = Vector2.new(0, 0)
-            LockButton.Button.Position = UDim2.fromOffset(ToggleButton.Button.Size.X.Offset + 12, 6)
+            LockButton.Button.Position = UDim2.fromOffset(ButtonSize + 12, 6)
         end
 
-        if WindowInfo.ShowMobileButtons == false then
-            ToggleButton.Button.Visible = false
-            LockButton.Button.Visible = false
+        local MobileButtons = {
+            ToggleButton = ToggleButton,
+            LockButton = LockButton,
+            ButtonsVisible = WindowInfo.ShowMobileButtons ~= false,
+            LockEnabled = true,
+        }
+
+        local function RefreshMobileButtons()
+            ToggleButton.Button.Visible = MobileButtons.ButtonsVisible
+            LockButton.Button.Visible = MobileButtons.ButtonsVisible and MobileButtons.LockEnabled
         end
+
+        --// Toggles the mobile toggle & lock buttons on or off (ShowMobileButtons) \\--
+        function MobileButtons:SetVisible(Enabled: boolean)
+            MobileButtons.ButtonsVisible = Enabled == true
+            RefreshMobileButtons()
+        end
+
+        --// Enables or disables the lock/unlock button; disabling also unlocks dragging so the window is never stuck locked \\--
+        function MobileButtons:SetLockEnabled(Enabled: boolean)
+            MobileButtons.LockEnabled = Enabled == true
+
+            if not MobileButtons.LockEnabled and Library.CantDragForced then
+                Library.CantDragForced = false
+                LockButton:SetText("Lock")
+            end
+
+            RefreshMobileButtons()
+        end
+
+        function MobileButtons:Refresh()
+            RefreshMobileButtons()
+        end
+
+        RefreshMobileButtons()
+
+        Window.MobileButtons = MobileButtons
+        Library.MobileButtons = MobileButtons
+
+        function Window:SetShowMobileButtons(Enabled: boolean)
+            MobileButtons:SetVisible(Enabled)
+        end
+
+        function Window:SetLockButtonEnabled(Enabled: boolean)
+            MobileButtons:SetLockEnabled(Enabled)
+        end
+
+        function Library:SetShowMobileButtons(Enabled: boolean)
+            MobileButtons:SetVisible(Enabled)
+        end
+
+        function Library:SetLockButtonEnabled(Enabled: boolean)
+            MobileButtons:SetLockEnabled(Enabled)
+        end
+    else
+        function Library:SetShowMobileButtons(_Enabled: boolean) end
+        function Library:SetLockButtonEnabled(_Enabled: boolean) end
     end
 
     --// Execution \\--
@@ -16737,7 +15926,7 @@ function Library:CreateLoading(LoadingInfo)
     })
     New("UIStroke", {
         ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
-        Color = GetTextStrokeColor,
+        Color = "DarkColor",
         LineJoinMode = Enum.LineJoinMode.Miter,
         Parent = ProgressLabel,
     })
@@ -17273,6 +16462,7 @@ function Library:Unload()
     table.clear(Library.KeybindToggles)
     table.clear(Library.DependencyBoxes)
 
+    table.clear(TransparencyCache)
     table.clear(ActiveTabTweens)
 
     Library.Toggle = function(...) end
@@ -17283,6 +16473,9 @@ function Library:Unload()
     Library.KeybindFrame = nil
     Library.KeybindContainer = nil
     Library.KeybindMenu = nil
+    Library.MobileButtons = nil
+    Library.SetShowMobileButtons = function(_Enabled: boolean) end
+    Library.SetLockButtonEnabled = function(_Enabled: boolean) end
 
     getgenv().Library = nil
 end
