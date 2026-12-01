@@ -291,6 +291,17 @@ local Library = {
         BackgroundImage = ""
     },
 
+    --// Glass \\--
+    -- Update gaya kaca FALLENS_Ui: meniru window pada simulasi HTML
+    -- (Kaca jernih / Kaca Buram / Kaca Lensa). Lihat Library:SetGlassStyle.
+    Glass = {
+        Enabled = true, -- false / gaya "Original" = tampilan asli Obsidian
+        Style = "Lensa", -- "Original" | "Kaca" | "Buram" | "Lensa" (alias Inggris diterima)
+        Tint = 12, -- 0..40 (persen), seperti slider "Kepekatan tint" di simulasi HTML
+        Shine = true, -- kilau diagonal (Kaca) + specular mengikuti kursor (Lensa)
+        Bloom = true, -- bayangan lembut mengelilingi window
+    },
+
     --// Registry \\--
     Registry = {},
     Scales = {},
@@ -394,6 +405,8 @@ local Templates = {
         GlobalSearch = false,
 
         CornerRadius = 4,
+        -- Glass = "Lensa", -- gaya kaca window: "Kaca" | "Buram" | "Lensa" | "Original"/false
+        -- (bisa juga table: Glass = { Style = "Lensa", Tint = 12, Shine = true, Bloom = true })
         NotifySide = "Right",
         ShowCustomCursor = true,
 
@@ -1592,6 +1605,13 @@ function Library:UpdateColorsUsingRegistry()
             end
         end
     end
+
+    --// Glass \\--
+    -- Re-pin border putih & alpha kaca setelah tema diganti (Scheme bisa diganti penuh
+    -- oleh ThemeManager, jadi RefreshGlass harus berjalan setelah registry di-update).
+    if Library.Glass and Library.Glass.Enabled then
+        Library:RefreshGlass()
+    end
 end
 
 function Library:SetDPIScale(DPIScale: number)
@@ -1711,6 +1731,226 @@ function Library:Validate(Table: { [string]: any }, Template: { [string]: any })
     return Table
 end
 
+--// Glass Style \\--
+-- Pemetaan alpha tiap lapis, meniru buildVars() pada simulasi HTML FALLENS_Ui:
+--   BackgroundColor -> lapis window (--w-bg / --sb-bg)
+--   MainColor       -> lapis panel  (--gp-bg / --el-bg)
+--   OutlineColor    -> garis pemisah (--divider); untuk UIStroke -> tepi (--w-bd)
+local GlassStyleAliases = {
+    ["original"] = "Original",
+    ["asli"] = "Original",
+    ["default"] = "Original",
+    ["none"] = "Original",
+    ["off"] = "Original",
+    ["kaca"] = "Kaca",
+    ["glass"] = "Kaca",
+    ["clear"] = "Kaca",
+    ["buram"] = "Buram",
+    ["frosted"] = "Buram",
+    ["frost"] = "Buram",
+    ["lensa"] = "Lensa",
+    ["lens"] = "Lensa",
+    ["liquid"] = "Lensa",
+    ["liquidglass"] = "Lensa",
+}
+
+local GlassStyles = {
+    Kaca = {
+        WindowAlpha = function(Tint)
+            return 0.06 + Tint * 0.55
+        end,
+        PanelAlpha = function(Tint)
+            return 0.045 + Tint * 0.45
+        end,
+        DividerAlpha = 0.16,
+        StrokeAlpha = 0.22,
+        TopEdgeAlpha = 0.30,
+        ShineAlpha = 0.13,
+        SpecularAlpha = 0,
+        Rim = false,
+        BloomAlpha = 0.42,
+    },
+    Buram = {
+        WindowAlpha = function(Tint)
+            return 0.32 + Tint * 1.3
+        end,
+        PanelAlpha = function(Tint)
+            return 0.28 + Tint * 1.25
+        end,
+        DividerAlpha = 0.13,
+        StrokeAlpha = 0.15,
+        TopEdgeAlpha = 0.10,
+        ShineAlpha = 0,
+        SpecularAlpha = 0,
+        Rim = false,
+        BloomAlpha = 0.46,
+    },
+    Lensa = {
+        WindowAlpha = function(Tint)
+            return 0.07 + Tint * 0.6
+        end,
+        PanelAlpha = function(Tint)
+            return 0.07 + Tint * 0.55
+        end,
+        DividerAlpha = 0.18,
+        StrokeAlpha = 0.25,
+        TopEdgeAlpha = 0.32,
+        ShineAlpha = 0,
+        SpecularAlpha = 0.09,
+        Rim = true,
+        BloomAlpha = 0.45,
+    },
+}
+
+local function NormalizeGlassStyle(Style)
+    if typeof(Style) ~= "string" then
+        return "Original"
+    end
+
+    return GlassStyleAliases[string.lower(Style)] or "Original"
+end
+
+local function GetGlassStyle()
+    if not (Library.Glass and Library.Glass.Enabled) then
+        return nil
+    end
+
+    return GlassStyles[Library.Glass.Style]
+end
+
+local function GetGlassTint(): number
+    return math.clamp(tonumber(Library.Glass.Tint) or 12, 0, 40) / 100
+end
+
+-- Transparansi per lapis (0 = solid); semuanya 0 saat gaya "Original".
+local function GlassWindowAlpha(): number
+    local Style = GetGlassStyle()
+    return if Style then 1 - Style.WindowAlpha(GetGlassTint()) else 0
+end
+
+local function GlassPanelAlpha(): number
+    local Style = GetGlassStyle()
+    return if Style then 1 - Style.PanelAlpha(GetGlassTint()) else 0
+end
+
+local function GlassDividerAlpha(): number
+    local Style = GetGlassStyle()
+    return if Style then 1 - Style.DividerAlpha else 0
+end
+
+local function GlassStrokeAlpha(): number
+    local Style = GetGlassStyle()
+    return if Style then 1 - Style.StrokeAlpha else 0
+end
+
+-- Dipakai kode komponen (toggle/button/dropdown) agar pergantian state
+-- tidak menimpa alpha kaca yang sedang aktif.
+local function GlassSafeTransparency(Instance: Instance, Property: string): number
+    local Props = Library.Registry[Instance]
+    local Value = Props and Props[Property]
+
+    if typeof(Value) == "function" then
+        return Value()
+    end
+
+    if not GetGlassStyle() then
+        return 0
+    end
+
+    -- Fallback untuk instance yang belum diregistrasi glass (mis. stroke dengan alpha awal != 0)
+    if Instance:IsA("UIStroke") then
+        return GlassStrokeAlpha()
+    elseif Instance:IsA("GuiObject") and Property == "BackgroundTransparency" then
+        local Key = Props and Props.BackgroundColor3
+
+        if Key == "MainColor" then
+            return GlassPanelAlpha()
+        elseif Key == "OutlineColor" then
+            return GlassDividerAlpha()
+        end
+
+        return GlassWindowAlpha()
+    end
+
+    return 0
+end
+
+-- Instance yang transparansinya diatur oleh glass (weak-key agar ikut ter-GC).
+local GlassTouched = setmetatable({}, { __mode = "k" })
+
+-- Instance ber-schema-fungsi (mis. MainFrame/Container) dicatat saat kreasi,
+-- agar tetap bisa diaktifkan kaca-nya lewat SetGlassStyle SETELAH window dibuat.
+-- (Knob Ball toggle yang registry-nya diganti jadi fungsi belakangan tidak ikut
+-- tercatat, jadi tetap solid seperti knob putih di simulasi HTML.)
+local GlassFunctionMapped = setmetatable({}, { __mode = "k" })
+
+-- Mendaftarkan fungsi transparansi kaca pada properti registry instance.
+-- AllowMappedFunctions hanya dipakai saat pembuatan: instance dengan
+-- BackgroundColor3 berupa fungsi (mis. MainFrame/Container) dianggap lapis window.
+local function GlassProcessInstance(Instance: Instance, Props: { [string]: any }?, AllowMappedFunctions: boolean?)
+    if not Props then
+        return
+    end
+
+    if
+        AllowMappedFunctions == true
+        and Instance:IsA("GuiObject")
+        and typeof(Props.BackgroundColor3) == "function"
+        and Instance.BackgroundTransparency == 0
+    then
+        GlassFunctionMapped[Instance] = true
+    end
+
+    if not (Library.Glass and Library.Glass.Enabled) then
+        return
+    end
+
+    local Style = GetGlassStyle()
+    if not Style then
+        return
+    end
+
+    if Instance:IsA("UIStroke") then
+        if Props.Color == "OutlineColor" and Instance.Transparency == 0 then
+            Props.Transparency = GlassStrokeAlpha
+            Instance.Transparency = GlassStrokeAlpha()
+            GlassTouched[Instance] = true
+        end
+    elseif Instance:IsA("GuiObject") then
+        local Key = Props.BackgroundColor3
+        local Alpha = nil
+
+        if Key == "BackgroundColor" then
+            Alpha = GlassWindowAlpha
+        elseif Key == "MainColor" then
+            Alpha = GlassPanelAlpha
+        elseif Key == "OutlineColor" then
+            Alpha = GlassDividerAlpha
+        elseif AllowMappedFunctions == true and typeof(Key) == "function" then
+            Alpha = GlassWindowAlpha
+        end
+
+        if Alpha and Instance.BackgroundTransparency == 0 then
+            Props.BackgroundTransparency = Alpha
+            Instance.BackgroundTransparency = Alpha()
+            GlassTouched[Instance] = true
+        end
+    end
+end
+
+do
+    -- Normalisasi config awal + pin OutlineColor putih selama glass aktif
+    -- (border putih, seperti --w-bd & --divider pada simulasi HTML).
+    Library.Glass.Style = NormalizeGlassStyle(Library.Glass.Style)
+    Library.Glass.Tint = math.clamp(tonumber(Library.Glass.Tint) or 12, 0, 40)
+    Library.Glass.Enabled = Library.Glass.Enabled == true and Library.Glass.Style ~= "Original"
+
+    if Library.Glass.Enabled then
+        Library.Glass.OriginalOutlineColor = Library.Scheme.OutlineColor
+        Library.Scheme.OutlineColor = Color3.new(1, 1, 1)
+    end
+end
+
 --// Creator Functions \\--
 local function FillInstance(Table: { [string]: any }, Instance: GuiObject)
     local ThemeProperties = Library.Registry[Instance] or {}
@@ -1757,6 +1997,12 @@ local function New(ClassName: string, Properties: { [string]: any }): any
     end
 
     FillInstance(Properties, Instance)
+
+    -- Glass: daftarkan transparansi kaca pada instance baru
+    if Library.Glass and Library.Glass.Enabled then
+        GlassProcessInstance(Instance, Library.Registry[Instance], true)
+    end
+
     return Instance
 end
 
@@ -2715,6 +2961,355 @@ function Library:AddOutline(Frame: GuiObject)
         Parent = Frame,
     })
     return OutlineStroke, ShadowStroke
+end
+
+--// Glass \\--
+-- API gaya kaca: SetGlassStyle / SetGlassTint / SetGlassShine / SetGlassBloom / RefreshGlass.
+-- Semua nilai meniru variabel CSS pada simulasi HTML FALLENS_Ui.
+local GlassRefreshing = false
+local GlassSpecularConnection: RBXScriptConnection? = nil
+
+function Library:SetGlassStyle(Style: any, Options: { [string]: any }?)
+    if typeof(Style) == "table" then
+        Options = Style
+        Style = (Options :: any).Style
+    elseif typeof(Style) == "boolean" then
+        Style = if Style then Library.Glass.Style else "Original"
+    end
+
+    if Options == nil then
+        Options = {}
+    end
+
+    if Style ~= nil then
+        assert(typeof(Style) == "string", "Expected string for Style got: " .. typeof(Style))
+        Library.Glass.Style = NormalizeGlassStyle(Style)
+    end
+
+    if Options.Tint ~= nil then
+        Library.Glass.Tint = math.clamp(tonumber(Options.Tint) or 12, 0, 40)
+    end
+    if Options.Shine ~= nil then
+        Library.Glass.Shine = Options.Shine == true
+    end
+    if Options.Bloom ~= nil then
+        Library.Glass.Bloom = Options.Bloom == true
+    end
+
+    Library.Glass.Enabled = Library.Glass.Style ~= "Original"
+    Library:RefreshGlass()
+end
+
+function Library:SetGlassTint(Tint: number)
+    Library.Glass.Tint = math.clamp(tonumber(Tint) or 12, 0, 40)
+    Library:RefreshGlass()
+end
+
+function Library:SetGlassShine(Enabled: boolean)
+    Library.Glass.Shine = Enabled == true
+    Library:RefreshGlass()
+end
+
+function Library:SetGlassBloom(Enabled: boolean)
+    Library.Glass.Bloom = Enabled == true
+    Library:RefreshGlass()
+end
+
+function Library:RefreshGlass()
+    if GlassRefreshing or typeof(Library.Glass) ~= "table" then
+        return
+    end
+
+    GlassRefreshing = true
+
+    local Style = GetGlassStyle()
+    local Enabled = Style ~= nil
+    local Overlays = Library.GlassOverlays
+
+    -- Pin/restore OutlineColor: border putih kaca selama gaya aktif.
+    if Enabled then
+        if Library.Glass.OriginalOutlineColor == nil then
+            Library.Glass.OriginalOutlineColor = Library.Scheme.OutlineColor
+        end
+
+        Library.Scheme.OutlineColor = Color3.new(1, 1, 1)
+    elseif Library.Glass.OriginalOutlineColor ~= nil then
+        Library.Scheme.OutlineColor = Library.Glass.OriginalOutlineColor
+    end
+
+    -- Pastikan stroke "OutlineColor" dan transparansi registry konsisten dengan gaya aktif.
+    for Instance, Props in Library.Registry do
+        if Enabled then
+            if Props.Color == "OutlineColor" and Instance:IsA("UIStroke") then
+                Instance.Color = Color3.new(1, 1, 1)
+            end
+
+            GlassProcessInstance(Instance, Props, false)
+
+            -- Instance ber-schema-fungsi (MainFrame/Container dsb.) untuk window
+            -- yang dibuat sebelum glass diaktifkan lewat SetGlassStyle.
+            if
+                GlassFunctionMapped[Instance]
+                and Instance:IsA("GuiObject")
+                and Instance.BackgroundTransparency == 0
+            then
+                Props.BackgroundTransparency = GlassWindowAlpha
+                Instance.BackgroundTransparency = GlassWindowAlpha()
+                GlassTouched[Instance] = true
+            end
+        elseif Props.Color == "OutlineColor" and Instance:IsA("UIStroke") then
+            Instance.Color = Library.Scheme.OutlineColor
+        end
+    end
+
+    for Instance in GlassTouched do
+        local Props = Library.Registry[Instance]
+
+        if Enabled then
+            if Props then
+                if typeof(Props.BackgroundTransparency) == "function" then
+                    Instance.BackgroundTransparency = Props.BackgroundTransparency()
+                end
+                if typeof(Props.Transparency) == "function" then
+                    Instance.Transparency = Props.Transparency()
+                end
+            end
+        else
+            Instance.BackgroundTransparency = 0
+            Instance.Transparency = 0
+        end
+    end
+
+    if Overlays then
+        -- Kilau diagonal (gaya "Kaca"): linear-gradient(115deg) ala ::after di HTML.
+        if Enabled and Style.ShineAlpha > 0 and Library.Glass.Shine then
+            Overlays.Shine.Visible = true
+            Overlays.Shine.BackgroundTransparency = 0
+        else
+            Overlays.Shine.Visible = false
+        end
+
+        -- Tepi atas berkilau: meniru box-shadow inset "0 1px 0 rgba(255,255,255,...)".
+        if Enabled then
+            Overlays.TopEdge.Visible = true
+            Overlays.TopEdge.BackgroundTransparency = 1 - Style.TopEdgeAlpha
+        else
+            Overlays.TopEdge.Visible = false
+        end
+
+        -- Specular mengikuti kursor (gaya "Lensa"):
+        -- meniru radial-gradient(340px at var(--mx) var(--my), rgba(255,255,255,.09)).
+        if Enabled and Style.SpecularAlpha > 0 and Library.Glass.Shine then
+            Overlays.Specular.Visible = true
+            Overlays.Specular.BackgroundTransparency = 0
+
+            if not GlassSpecularConnection then
+                GlassSpecularConnection = RunService.RenderStepped:Connect(function()
+                    local Specular = Overlays.Specular
+                    if not (Specular and Specular.Visible) then
+                        return
+                    end
+
+                    if not Specular.Parent then
+                        if GlassSpecularConnection then
+                            GlassSpecularConnection:Disconnect()
+                            GlassSpecularConnection = nil
+                        end
+
+                        return
+                    end
+
+                    local AbsPos = Specular.AbsolutePosition
+                    local AbsSize = Specular.AbsoluteSize
+                    local DX = (Mouse.X - AbsPos.X) - AbsSize.X / 2
+                    local DY = (Mouse.Y - AbsPos.Y) - AbsSize.Y / 2
+                    local Distance = math.sqrt(DX * DX + DY * DY)
+
+                    Overlays.SpecularGradient.Rotation = math.deg(math.atan2(DY, DX))
+
+                    if Distance > 1 then
+                        local MaxDistance = math.max(AbsSize.X, AbsSize.Y) / 2
+                        local Magnitude = math.clamp(Distance / MaxDistance, 0, 1) * 0.35
+
+                        Overlays.SpecularGradient.Offset = Vector2.new(
+                            DX / Distance * Magnitude,
+                            DY / Distance * Magnitude
+                        )
+                    end
+                end)
+            end
+        else
+            Overlays.Specular.Visible = false
+
+            if GlassSpecularConnection then
+                GlassSpecularConnection:Disconnect()
+                GlassSpecularConnection = nil
+            end
+        end
+
+        -- Rim kromatik pada stroke window (gaya "Lensa"):
+        -- meniru inset rgba(255,80,140,...) kiri dan rgba(0,230,255,...) kanan.
+        if Overlays.RimGradient then
+            if Enabled and Style.Rim then
+                Overlays.RimGradient.Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 80, 140)),
+                    ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+                    ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 230, 255)),
+                })
+
+                if Overlays.Rim then
+                    Overlays.Rim.Thickness = 1.5
+                end
+            else
+                Overlays.RimGradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
+
+                if Overlays.Rim then
+                    Overlays.Rim.Thickness = 1
+                end
+            end
+        end
+
+        -- Bayangan bloom: meniru box-shadow "0 18px 50px rgba(0,0,0,...)".
+        local Bloom = Enabled and Library.Glass.Bloom
+
+        for Index, Stroke in Overlays.ShadowStrokes do
+            if Bloom then
+                if Index == 1 then
+                    Stroke.Transparency = 1 - Style.BloomAlpha
+                elseif Index == 2 then
+                    Stroke.Transparency = 1 - Style.BloomAlpha * 0.6
+                else
+                    Stroke.Transparency = 1 - Style.BloomAlpha * 0.35
+                end
+            else
+                Stroke.Transparency = if Index == 1 then 0 else 1
+            end
+        end
+    end
+
+    GlassRefreshing = false
+end
+
+-- Membangun overlay glass (kilau, tepi atas, specular, rim, bloom) pada window utama.
+function Library:ApplyGlassToWindow(
+    Frame: GuiObject,
+    WindowInfo: { [string]: any },
+    OutlineStroke: UIStroke?,
+    ShadowStroke: UIStroke?
+)
+    local Radius = WindowInfo.CornerRadius
+    local Overlays = {}
+
+    -- Kilau diagonal: meniru ::after linear-gradient(115deg, ...) gaya "Kaca".
+    Overlays.Shine = New("Frame", {
+        Name = "GlassShine",
+        Active = false,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        ZIndex = 11,
+        Parent = Frame,
+    })
+    table.insert(
+        Library.Corners,
+        New("UICorner", {
+            CornerRadius = UDim.new(0, Radius),
+            Parent = Overlays.Shine,
+        })
+    )
+    Overlays.ShineGradient = New("UIGradient", {
+        Rotation = 115,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.28, 1),
+            NumberSequenceKeypoint.new(0.40, 0.95),
+            NumberSequenceKeypoint.new(0.46, 0.87),
+            NumberSequenceKeypoint.new(0.52, 0.96),
+            NumberSequenceKeypoint.new(0.64, 1),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = Overlays.Shine,
+    })
+
+    -- Tepi atas berkilau: meniru box-shadow inset "0 1px 0 rgba(255,255,255,...)".
+    Overlays.TopEdge = New("Frame", {
+        Name = "GlassTopEdge",
+        Active = false,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 1),
+        Visible = false,
+        ZIndex = 11,
+        Parent = Frame,
+    })
+    Overlays.TopEdgeGradient = New("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.12, 0.45),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(0.88, 0.45),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = Overlays.TopEdge,
+    })
+
+    -- Specular mengikuti kursor: meniru radial-gradient(340px at var(--mx) var(--my)) "Lensa".
+    Overlays.Specular = New("Frame", {
+        Name = "GlassSpecular",
+        Active = false,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        ZIndex = 10,
+        Parent = Frame,
+    })
+    table.insert(
+        Library.Corners,
+        New("UICorner", {
+            CornerRadius = UDim.new(0, Radius),
+            Parent = Overlays.Specular,
+        })
+    )
+    Overlays.SpecularGradient = New("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.91),
+            NumberSequenceKeypoint.new(0.45, 0.985),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = Overlays.Specular,
+    })
+
+    -- Rim kromatik: meniru inset rgba(255,80,140,...)/rgba(0,230,255,...) gaya "Lensa".
+    Overlays.Rim = OutlineStroke
+    if OutlineStroke then
+        Overlays.RimGradient = New("UIGradient", {
+            Color = ColorSequence.new(Color3.new(1, 1, 1)),
+            Parent = OutlineStroke,
+        })
+    end
+
+    -- Bayangan bloom: meniru box-shadow "0 18px 50px rgba(0,0,0,...)".
+    Overlays.ShadowStrokes = {}
+    if ShadowStroke then
+        table.insert(Overlays.ShadowStrokes, ShadowStroke)
+    end
+    for _, Info in { { Thickness = 7 }, { Thickness = 14 } } do
+        table.insert(
+            Overlays.ShadowStrokes,
+            New("UIStroke", {
+                Color = Color3.new(0, 0, 0),
+                Thickness = Info.Thickness,
+                Transparency = 1,
+                ZIndex = 1,
+                Parent = Frame,
+            })
+        )
+    end
+
+    Library.GlassOverlays = Overlays
+    Library:RefreshGlass()
 end
 
 function Library:AddBlank(Frame: GuiObject, Size: UDim2)
@@ -4766,7 +5361,7 @@ do
                 Holder.Active = not Normal or IsPress
                 Checkbox.Visible = not Normal
                 ButtonStroke.Enabled = IsPress
-                Holder.BackgroundTransparency = IsPress and 0 or 1
+                Holder.BackgroundTransparency = IsPress and GlassSafeTransparency(Holder, "BackgroundTransparency") or 1
                 Holder.AutomaticSize = IsPress and Enum.AutomaticSize.X or Enum.AutomaticSize.None
                 Holder.Size = IsPress and UDim2.fromOffset(0, 20) or UDim2.new(1, 0, 0, 16)
                 ButtonPadding.PaddingLeft = UDim.new(0, IsPress and 8 or 0)
@@ -4917,7 +5512,7 @@ do
 
                 KeyPicker.Mode = Mode
 
-                Button.BackgroundTransparency = 0
+                Button.BackgroundTransparency = GlassSafeTransparency(Button, "BackgroundTransparency")
                 Button.TextTransparency = 0
 
                 MenuTable:Close()
@@ -6317,8 +6912,8 @@ do
 
         local function ApplyHolderVisual(Disabled: boolean)
             Holder.Active = not Disabled
-            HolderStroke.Transparency = Disabled and 0.5 or 0
-            Holder.BackgroundTransparency = Disabled and 0.5 or 0
+            HolderStroke.Transparency = Disabled and 0.5 or GlassSafeTransparency(HolderStroke, "Transparency")
+            Holder.BackgroundTransparency = Disabled and 0.5 or GlassSafeTransparency(Holder, "BackgroundTransparency")
 
             if Disabled then
                 Holder.BackgroundColor3 = ColorPicker.Value:Lerp(Library.Scheme.BackgroundColor, 0.5)
@@ -7433,7 +8028,8 @@ do
 
                 SubButton.Base.BackgroundColor3 = SubButton.Disabled and Library.Scheme.BackgroundColor or Library.Scheme.MainColor
                 SubButton.Label.TextTransparency = SubButton.Disabled and 0.8 or 0.4
-                SubButton.Stroke.Transparency = SubButton.Disabled and 0.5 or 0
+                SubButton.Stroke.Transparency = SubButton.Disabled and 0.5
+                    or GlassSafeTransparency(SubButton.Stroke, "Transparency")
 
                 if SubButton.IconImage and SubButton.IconImage.Visible then
                     SetIconProperties(SubButton.IconImage, { ImageTransparency = SubButton.Disabled and 0.8 or 0.4 })
@@ -7543,7 +8139,7 @@ do
 
             Button.Base.BackgroundColor3 = Button.Disabled and Library.Scheme.BackgroundColor or Library.Scheme.MainColor
             Button.Label.TextTransparency = Button.Disabled and 0.8 or 0.4
-            Button.Stroke.Transparency = Button.Disabled and 0.5 or 0
+            Button.Stroke.Transparency = Button.Disabled and 0.5 or GlassSafeTransparency(Button.Stroke, "Transparency")
 
             if Button.IconImage and Button.IconImage.Visible then
                 SetIconProperties(Button.IconImage, { ImageTransparency = Button.Disabled and 0.8 or 0.4 })
@@ -7756,7 +8352,7 @@ do
                 return
             end
 
-            CheckboxStroke.Transparency = Toggle.Disabled and 0.5 or 0
+            CheckboxStroke.Transparency = Toggle.Disabled and 0.5 or GlassSafeTransparency(CheckboxStroke, "Transparency")
 
             if Toggle.Disabled then
                 Label.TextTransparency = 0.8
@@ -8018,8 +8614,9 @@ do
 
             local Offset = Toggle.Value and 1 or 0
 
-            Switch.BackgroundTransparency = Toggle.Disabled and 0.75 or 0
-            SwitchStroke.Transparency = Toggle.Disabled and 0.75 or 0
+            Switch.BackgroundTransparency = Toggle.Disabled and 0.75
+                or GlassSafeTransparency(Switch, "BackgroundTransparency")
+            SwitchStroke.Transparency = Toggle.Disabled and 0.75 or GlassSafeTransparency(SwitchStroke, "Transparency")
 
             Switch.BackgroundColor3 = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.MainColor
             SwitchStroke.Color = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.OutlineColor
@@ -8287,7 +8884,7 @@ do
 
             Label.TextTransparency = Input.Disabled and 0.8 or 0
             Box.TextTransparency = Input.Disabled and 0.8 or 0
-            BoxStroke.Transparency = Input.Disabled and 0.5 or 0
+            BoxStroke.Transparency = Input.Disabled and 0.5 or GlassSafeTransparency(BoxStroke, "Transparency")
 
             Box.BackgroundColor3 = Input.Disabled and Library.Scheme.BackgroundColor or Library.Scheme.MainColor
             Library.Registry[Box].BackgroundColor3 = Input.Disabled and "BackgroundColor" or "MainColor"
@@ -9637,7 +10234,7 @@ do
 
                 Row.Selected = Selected and true or false
 
-                Container.BackgroundTransparency = Selected and 0 or 1
+                Container.BackgroundTransparency = Selected and GlassSafeTransparency(Container, "BackgroundTransparency") or 1
                 Button.TextTransparency = Entry.IsDisabled and 0.8 or Selected and 0 or 0.5
 
                 if Entry.ValueImage then
@@ -11729,6 +12326,11 @@ function Library:CreateWindow(WindowInfo)
     end
     WindowInfo.CornerRadius = math.min(WindowInfo.CornerRadius, 20)
 
+    --// Glass \\--
+    if WindowInfo.Glass ~= nil then
+        Library:SetGlassStyle(WindowInfo.Glass)
+    end
+
     local TabButtonsStyle = WindowInfo.TabButtonsStyle
 
     --// Old Naming \\--
@@ -12049,7 +12651,8 @@ function Library:CreateWindow(WindowInfo)
                 Parent = MainFrame,
             })
         )
-        Library:AddOutline(MainFrame)
+        local OutlineStroke, ShadowStroke = Library:AddOutline(MainFrame)
+        Library:ApplyGlassToWindow(MainFrame, WindowInfo, OutlineStroke, ShadowStroke)
         Library:MakeLine(MainFrame, {
             Position = UDim2.fromOffset(0, 48),
             Size = UDim2.new(1, 0, 0, 1),
@@ -13506,7 +14109,7 @@ function Library:CreateWindow(WindowInfo)
                 end
 
                 function Tab:Hide()
-                    Button.BackgroundTransparency = 0
+                    Button.BackgroundTransparency = GlassSafeTransparency(Button, "BackgroundTransparency")
 
                     if ButtonLabel then
                         ButtonLabel.TextTransparency = 0.5
