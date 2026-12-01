@@ -1,12 +1,8 @@
-
--- example script by https://github.com/mstudio45/LinoriaLib/blob/main/Example.lua and modified by deivid
--- You can suggest changes with a pull request or something
-
-local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+ local repo = "https://raw.githubusercontent.com/elgaia/Obsidian/main/"
 local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
 local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
 local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
-
+local DashboardManager = loadstring(game:HttpGet(repo .. "addons/DashboardManager.lua"))()
 local Options = Library.Options
 local Toggles = Library.Toggles
 
@@ -14,23 +10,36 @@ Library.ForceCheckbox = false -- Forces AddToggle to AddCheckbox
 Library.ShowToggleFrameInKeybinds = true -- Make toggle keybinds work inside the keybinds UI (aka adds a toggle to the UI). Good for mobile users (Default value = true)
 
 local Window = Library:CreateWindow({
-	-- Set Center to true if you want the menu to appear in the center
-	-- Set AutoShow to true if you want the menu to appear when it is created
-	-- Set Resizable to true if you want to have in-game resizable Window
-	-- Set MobileButtonsSide to "Left" or "Right" if you want the ui toggle & lock buttons to be on the left or right side of the window
-	-- Set ShowCustomCursor to false if you don't want to use the Linoria cursor
-	-- Set AlwaysOnTop to true if you want the menu to render above Roblox core blur (executor only)
-	-- NotifySide = Changes the side of the notifications (Left, Right) (Default value = Left)
-	-- Position and Size are also valid options here
-	-- but you do not need to define them unless you are changing them :)
-
-	Title = "mspaint",
-	Footer = "version: example",
-	Icon = 95816097006870,
-	NotifySide = "Right",
-	ShowCustomCursor = true,
+	Title = "FALLENS",
+        Footer = "",
+        Position = UDim2.fromOffset(6, 6),
+        Size = UDim2.fromOffset(500, 400),
+        Icon             = 91112706169806,
+        IconSize = UDim2.fromOffset(30, 30),
+        AutoShow = true,
+        Center = true,
+        Resizable = true,
+        AlwaysOnTop = true,
+        Snapping = false,
+        SnapDistance = 28,
+        SnapMargin = 8,
+        SnapAvoidCoreGui = true,
+        SearchbarSize = UDim2.fromScale(1, 0.8),
+        GlobalSearch = false,
+        CornerRadius = 4,
+        NotifySide = "Right",
+        ShowCustomCursor = true,
+        Font = Enum.Font.Jura,
+        ToggleKeybind = Enum.KeyCode.RightControl,
+        ShowMobileButtons = true,
+        MobileButtonsSide = "Left",
+        UnlockMouseWhileOpen = true,
+        ResponsiveLayout = true,        -- master switch
+        CompactBreakpoint = 540,       -- window < 640px → sidebar compact
+        SingleColumnBreakpoint = 440,  -- halaman < 540px → satu kolom
 })
 
+Library:SetDPIScale(95)
 -- CALLBACK NOTE:
 -- Passing in callback functions via the initial element parameters (i.e. Callback = function(Value)...) works
 -- HOWEVER, using Toggles/Options.INDEX:OnChanged(function(Value) ... ) is the RECOMMENDED way to do this.
@@ -44,6 +53,46 @@ local Tabs = {
 	Key = Window:AddKeyTab("Key System"),
 	["UI Settings"] = Window:AddTab("UI Settings", "settings"),
 }
+
+-- DashboardManager (modern dashboard tab, similar to modern UI home tabs):
+-- profile card with avatar & greeting, server / discord / executor / friends
+-- cards with live stats and custom segment pages (Script, UI, Changelog, ...).
+DashboardManager:SetLibrary(Library)
+
+local DashboardTab, Dashboard = DashboardManager:CreateDashboardTab(Window, {
+	Name = "Dashboard",
+	Icon = "layout-dashboard",
+	Order = nil, -- set to a number to control where the tab appears (1 = first)
+
+	-- DiscordInvite accepts a plain invite code, a full discord.gg link or a markdown link
+	DiscordInvite = "discord.gg/yourinvite",
+
+	SupportedExecutors = { "Synapse Z", "Wave", "Swift" },
+	UnsupportedExecutors = {},
+
+	Segments = {
+		Script = {
+			Text = "Script",
+			Icon = "file-text",
+			Description = {
+				Title = "Example Script",
+				Date = "28.10.2026",
+				Content = "This description panel accepts <b>rich text</b> and multiple lines.\nPut your script info, credits or usage notes here.",
+			},
+		},
+		Changelog = {
+			Text = "Changelog",
+			Icon = "list-checks",
+			Description = {
+				{ Title = "v1.1", Date = "28.10.2026", Content = "Added the DashboardManager addon." },
+				{ Title = "v1.0", Date = "27.10.2026", Content = "Initial release." },
+			},
+		},
+	},
+})
+
+-- Dashboard:SelectPage("Changelog") -- you can programmatically switch segment pages
+-- Dashboard:Destroy() -- removes the dashboard and gives the tab back to groupboxes
 
 
 --[[
