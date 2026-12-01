@@ -197,15 +197,15 @@ end
 
 --// Folder helper \\--
 local function SplitPath(Path: string): {string}
-	local Result = {}
-	local Current = ""
+        local Result = {}
+        local Current = ""
 
-	for Part in string.gmatch(Path, "[^/]+") do
-		Current = if Current == "" then Part else (Current .. "/" .. Part)
-		table.insert(Result, Current)
-	end
+        for Part in string.gmatch(Path, "[^/]+") do
+                Current = if Current == "" then Part else (Current .. "/" .. Part)
+                table.insert(Result, Current)
+        end
 
-	return Result
+        return Result
 end
 
 local function GetFolderPath(): false | string
@@ -1114,6 +1114,31 @@ function ThemeManager:CreateThemeManager(Themesbox: any)
             ThemeManager.Library:Notify("Copied theme to your clipboard")
         end
     end)
+
+    --// Interface Settings \\--
+    Themesbox:AddDivider("Interface")
+
+    Themesbox:AddToggle("ThemeManager_ShowMobileButtons", {
+        Text = "Show Mobile Buttons",
+        Tooltip = "Shows or hides the floating mobile buttons (ShowMobileButtons = false/true). Only affects mobile devices.",
+
+        Default = (Library.MobileButtons and Library.MobileButtons.ButtonsVisible) ~= false,
+
+        Callback = function(Value: boolean)
+            Library:SetShowMobileButtons(Value)
+        end,
+    })
+
+    Themesbox:AddToggle("ThemeManager_LockUnlock", {
+        Text = "Enable Lock/Unlock",
+        Tooltip = "Enables or disables the lock/unlock button that freezes the window in place. Only affects mobile devices.",
+
+        Default = (Library.MobileButtons and Library.MobileButtons.LockEnabled) ~= false,
+
+        Callback = function(Value: boolean)
+            Library:SetLockButtonEnabled(Value)
+        end,
+    })
 
     --// Set Variables
     CustomThemeList, CustomThemeName, ThemeList, FontFace, BackgroundImage, ThemeJSONInput =
