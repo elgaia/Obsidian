@@ -11568,6 +11568,7 @@ function Library:CreateWindow(WindowInfo)
     local CurrentTabLabel
     local CurrentTabDescription
     local ResizeButton
+    local CloseButton
     local Tabs
     local Container
     local BackgroundImage
@@ -11850,10 +11851,12 @@ function Library:CreateWindow(WindowInfo)
             Size = UDim2.new(1, 0, 0, 1),
         })
 
+        --// Garis pembatas vertikal: hanya mulai di bawah Top bar (48px),
+        --// bagian antara judul dan info tab di Top bar dihapus
         DividerLine = New("Frame", {
             BackgroundColor3 = "OutlineColor",
-            Position = UDim2.fromOffset(InitialLeftWidth, 0),
-            Size = UDim2.new(0, 1, 1, -21),
+            Position = UDim2.fromOffset(InitialLeftWidth, 48),
+            Size = UDim2.new(0, 1, 1, -69),
             Parent = MainFrame,
             ZIndex = 2
         })
@@ -11949,6 +11952,7 @@ function Library:CreateWindow(WindowInfo)
             BackgroundTransparency = 1,
             Size = UDim2.fromOffset(0, 0),
             Text = WindowInfo.Title,
+            TextColor3 = "AccentColor",
             TextSize = 20,
             TextTruncate = Enum.TextTruncate.AtEnd,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -12090,16 +12094,63 @@ function Library:CreateWindow(WindowInfo)
             })
         end
 
-        if MoveIcon then
-            Library:CreateIcon(MoveIcon, {
-                AnchorPoint = Vector2.new(1, 0.5),
-                ImageColor3 = "OutlineColor",
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.fromOffset(28, 28),
-                SizeConstraint = Enum.SizeConstraint.RelativeYY,
-                Parent = TopBar,
+        --// Close Window Button (dalam kotak, menggantikan tombol drag) \\--
+        CloseButton = New("TextButton", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            BackgroundColor3 = "MainColor",
+            Position = UDim2.new(1, -10, 0.5, 0),
+            Size = UDim2.fromOffset(28, 28),
+            Text = "",
+            Parent = TopBar,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                Parent = CloseButton,
             })
+        )
+        local CloseStroke = New("UIStroke", {
+            Color = "OutlineColor",
+            Parent = CloseButton,
+        })
+
+        local CloseIconImage = Library:CreateIcon(CloseIcon, {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ImageColor3 = "FontColor",
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(16, 16),
+            Parent = CloseButton,
+        })
+
+        local function SetCloseHover(Hovered: boolean)
+            local StrokeKey = Hovered and "AccentColor" or "OutlineColor"
+            local IconKey = Hovered and "AccentColor" or "FontColor"
+
+            Library.Registry[CloseStroke].Color = StrokeKey
+            TweenService:Create(CloseStroke, Library.TweenInfo, {
+                Color = Library.Scheme[StrokeKey],
+            }):Play()
+
+            if CloseIconImage then
+                local IsText = CloseIconImage:IsA("TextLabel") or CloseIconImage:IsA("TextButton")
+                local IconProp = if IsText then "TextColor3" else "ImageColor3"
+                local IconRegistry = Library.Registry[CloseIconImage]
+                if IconRegistry then
+                    IconRegistry[IconProp] = IconKey
+                end
+                TweenService:Create(CloseIconImage, Library.TweenInfo, {
+                    [IconProp] = Library.Scheme[IconKey],
+                }):Play()
+            end
         end
+
+        CloseButton.MouseEnter:Connect(function()
+            SetCloseHover(true)
+        end)
+        CloseButton.MouseLeave:Connect(function()
+            SetCloseHover(false)
+        end)
 
         --// Bottom Bar \\--
         local BottomClip = New("Frame", {
@@ -12460,10 +12511,7 @@ function Library:CreateWindow(WindowInfo)
             IsCompact = Window:GetSidebarWidth() <= WindowInfo.CompactWidthActivation
         end
 
-        WindowTitle.Visible = not IsCompact
-        if not WindowInfo.Icon then
-            WindowIcon.Visible = IsCompact
-        end
+        -- Top bar tidak lagi berubah saat sidebar di-compact, judul selalu tampil
 
         for _, Button in Library.TabButtons do
             if not Button.Icon then
@@ -12494,10 +12542,9 @@ function Library:CreateWindow(WindowInfo)
     function Window:SetSidebarWidth(Width)
         Width = math.clamp(Width, 48, MainFrame.Size.X.Offset - WindowInfo.MinContainerWidth - 1)
 
-        DividerLine.Position = UDim2.fromOffset(Width, 0)
+        DividerLine.Position = UDim2.fromOffset(Width, 48)
 
-        TitleHolder.Size = UDim2.new(0, Width, 1, 0)
-        RightWrapper.Size = UDim2.new(1, -Width - 57 - 1, 1, -16)
+        -- Top bar (judul, info tab, search box) tidak lagi mengikuti lebar sidebar
         Tabs.Size = UDim2.new(0, Width, 1, -70)
         Container.Size = UDim2.new(1, -Width - 1, 1, -70)
 
@@ -15283,6 +15330,14 @@ function Library:CreateWindow(WindowInfo)
 
     function Library:Toggle(Value: boolean?)
         return Window:Toggle(Value)
+    end
+
+    --// Klik tombol close untuk menyembunyikan window (bisa dibuka lagi
+    --// dengan ToggleKeybind / tombol toggle mobile) \\--
+    if CloseButton then
+        CloseButton.Activated:Connect(function()
+            Window:Toggle(false)
+        end)
     end
 
     if WindowInfo.EnableSidebarResize then
