@@ -11569,9 +11569,11 @@ function Library:CreateWindow(WindowInfo)
     local WindowIcon
     local RightWrapper
     local SearchBox
+    local CloseButton
     local CurrentTabInfo
     local CurrentTabLabel
     local CurrentTabDescription
+    local CurrentTabSeperator
     local ResizeButton
     local Tabs
     local Container
@@ -11594,6 +11596,12 @@ function Library:CreateWindow(WindowInfo)
     local AutoCompacted = false
     local UpdateResponsiveLayout = function() end
     local RefreshWindowTitleSize
+
+    --// Title bar / tab info bar layout metrics \\--
+    local TitleBarHeight = 48
+    local TabInfoHeight = 28
+    local SidebarTopOffset = TitleBarHeight + 6 -- sidebar starts right below the title bar
+    local ContentTopOffset = SidebarTopOffset + TabInfoHeight + 6 -- columns start below the tab info bar
 
     do
         local KeybindFrame, KeybindContainer, _, KeybindDivider, KeybindLabelPadding = Library:AddDraggableMenu("Keybinds")
@@ -11852,15 +11860,11 @@ function Library:CreateWindow(WindowInfo)
             })
         )
         Library:AddOutline(MainFrame)
-        Library:MakeLine(MainFrame, {
-            Position = UDim2.fromOffset(0, 48),
-            Size = UDim2.new(1, 0, 0, 1),
-        })
 
         DividerLine = New("Frame", {
             BackgroundColor3 = "OutlineColor",
-            Position = UDim2.fromOffset(InitialLeftWidth, 0),
-            Size = UDim2.new(0, 1, 1, -21),
+            Position = UDim2.fromOffset(InitialLeftWidth, TitleBarHeight),
+            Size = UDim2.new(0, 1, 1, -TitleBarHeight - 21),
             Parent = MainFrame,
             ZIndex = 2
         })
@@ -11925,14 +11929,19 @@ function Library:CreateWindow(WindowInfo)
         --// Title \\--
         TitleHolder = New("Frame", {
             BackgroundTransparency = 1,
-            Size = UDim2.new(0, InitialLeftWidth, 1, 0),
+            Size = UDim2.new(1, 0, 1, 0),
             Parent = TopBar,
         })
         New("UIListLayout", {
             FillDirection = Enum.FillDirection.Horizontal,
-            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            HorizontalAlignment = Enum.HorizontalAlignment.Left,
             VerticalAlignment = Enum.VerticalAlignment.Center,
             Padding = UDim.new(0, 6),
+            Parent = TitleHolder,
+        })
+        New("UIPadding", {
+            PaddingLeft = UDim.new(0, 12),
+            PaddingRight = UDim.new(0, 12),
             Parent = TitleHolder,
         })
 
@@ -11956,6 +11965,7 @@ function Library:CreateWindow(WindowInfo)
             BackgroundTransparency = 1,
             Size = UDim2.fromOffset(0, 0),
             Text = WindowInfo.Title,
+            TextColor3 = "AccentColor",
             TextSize = 20,
             TextTruncate = Enum.TextTruncate.AtEnd,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -11969,7 +11979,19 @@ function Library:CreateWindow(WindowInfo)
                 IconWidth = WindowIcon.Size.X.Offset + 6
             end
 
-            local MaxWidth = math.max(0, (TitleHolder.AbsoluteSize.X / Library.DPIScale) - IconWidth - 12)
+            --// Reserve space for the search box and the close button on the right \\--
+            local ReservedRight = 12
+            if SearchBox and SearchBox.Visible then
+                ReservedRight += SearchBox.AbsoluteSize.X / Library.DPIScale + 8
+            end
+            if CloseButton then
+                ReservedRight += CloseButton.Size.X.Offset + 8
+            end
+
+            local MaxWidth = math.max(
+                0,
+                (TitleHolder.AbsoluteSize.X / Library.DPIScale) - IconWidth - ReservedRight - 12
+            )
             local NaturalWidth = Library:GetTextBounds(WindowTitle.Text, Library.Scheme.Font, WindowTitle.TextSize)
             WindowTitle.Size = UDim2.new(0, math.min(NaturalWidth, MaxWidth), 1, 0)
         end
@@ -11979,80 +12001,97 @@ function Library:CreateWindow(WindowInfo)
         RightWrapper = New("Frame", {
             AnchorPoint = Vector2.new(1, 0.5),
             BackgroundTransparency = 1,
-            Position = UDim2.new(1, -49, 0.5, 0),
-            Size = UDim2.new(1, -InitialLeftWidth - 57 - 1, 1, -16),
+            Position = UDim2.new(1, -12, 0.5, 0),
+            Size = UDim2.new(1, -24, 1, -16),
             Parent = TopBar,
         })
 
         New("UIListLayout", {
             FillDirection = Enum.FillDirection.Horizontal,
-            HorizontalAlignment = Enum.HorizontalAlignment.Left,
+            HorizontalAlignment = Enum.HorizontalAlignment.Right,
             VerticalAlignment = Enum.VerticalAlignment.Center,
             Padding = UDim.new(0, 8),
             Parent = RightWrapper,
         })
 
-        CurrentTabInfo = New("Frame", {
-            Size = UDim2.fromScale(WindowInfo.DisableSearch and 1 or 0.5, 1),
-            Visible = false,
-            BackgroundTransparency = 1,
-            Parent = RightWrapper,
-        })
+        --// Close button in a box, replacing the old move icon \\--
+        if CloseIcon then
+            CloseButton = New("TextButton", {
+                BackgroundColor3 = "MainColor",
+                Size = UDim2.fromOffset(26, 26),
+                Text = "",
+                Parent = RightWrapper,
+            })
+            table.insert(
+                Library.Corners,
+                New("UICorner", {
+                    CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                    Parent = CloseButton,
+                })
+            )
+            local CloseButtonStroke = New("UIStroke", {
+                Color = "OutlineColor",
+                Parent = CloseButton,
+            })
+            local CloseButtonIcon = Library:CreateIcon(CloseIcon, {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                ImageColor3 = "FontColor",
+                ImageTransparency = 0.5,
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(12, 12),
+                Parent = CloseButton,
+            }, true)
 
-        New("UIFlexItem", {
-            FlexMode = Enum.UIFlexMode.Grow,
-            Parent = CurrentTabInfo,
-        })
+            CloseButton.MouseEnter:Connect(function()
+                Library.Registry[CloseButton].BackgroundColor3 = "AccentColor"
+                Library.Registry[CloseButtonStroke].Color = "AccentColor"
+                Library.Registry[CloseButtonIcon].ImageColor3 = "WhiteColor"
+                TweenService:Create(CloseButton, Library.TweenInfo, {
+                    BackgroundColor3 = Library.Scheme.AccentColor,
+                }):Play()
+                TweenService:Create(CloseButtonStroke, Library.TweenInfo, {
+                    Color = Library.Scheme.AccentColor,
+                }):Play()
+                TweenIcon(CloseButtonIcon, { ImageColor3 = Library.Scheme.WhiteColor })
+            end)
+            CloseButton.MouseLeave:Connect(function()
+                Library.Registry[CloseButton].BackgroundColor3 = "MainColor"
+                Library.Registry[CloseButtonStroke].Color = "OutlineColor"
+                Library.Registry[CloseButtonIcon].ImageColor3 = "FontColor"
+                TweenService:Create(CloseButton, Library.TweenInfo, {
+                    BackgroundColor3 = Library.Scheme.MainColor,
+                }):Play()
+                TweenService:Create(CloseButtonStroke, Library.TweenInfo, {
+                    Color = Library.Scheme.OutlineColor,
+                }):Play()
+                TweenIcon(CloseButtonIcon, { ImageColor3 = Library.Scheme.FontColor, ImageTransparency = 0.5 })
+            end)
+            CloseButton.MouseButton1Click:Connect(function()
+                Library:Toggle(false)
+            end)
+        end
 
-        New("UIListLayout", {
-            FillDirection = Enum.FillDirection.Vertical,
-            HorizontalAlignment = Enum.HorizontalAlignment.Left,
-            VerticalAlignment = Enum.VerticalAlignment.Center,
-            Parent = CurrentTabInfo,
-        })
-
-        New("UIPadding", {
-            PaddingBottom = UDim.new(0, 8),
-            PaddingLeft = UDim.new(0, 8),
-            PaddingRight = UDim.new(0, 8),
-            PaddingTop = UDim.new(0, 8),
-            Parent = CurrentTabInfo,
-        })
-
-        CurrentTabLabel = New("TextLabel", {
-            BackgroundTransparency = 1,
-            Size = UDim2.fromScale(1, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            Text = "",
-            TextSize = 14,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = CurrentTabInfo,
-        })
-
-        CurrentTabDescription = New("TextLabel", {
-            BackgroundTransparency = 1,
-            Size = UDim2.fromScale(1, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            Text = "",
-            TextWrapped = true,
-            TextSize = 14,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTransparency = 0.5,
-            Parent = CurrentTabInfo,
-        })
-
-        SearchBox = New("TextBox", {
-            BackgroundColor3 = "MainColor",
-            PlaceholderText = "Search",
-            Size = WindowInfo.SearchbarSize,
-            TextScaled = true,
-            Visible = not (WindowInfo.DisableSearch or false),
-            Parent = RightWrapper,
-        })
-        New("UIFlexItem", {
-            FlexMode = Enum.UIFlexMode.Shrink,
-            Parent = SearchBox,
-        })
+        --// Small search box pinned to the right of the title bar, next to the close button \\--
+        local SearchbarHeight = 26
+        if IsDefaultSearchbarSize then
+            SearchBox = New("TextBox", {
+                BackgroundColor3 = "MainColor",
+                PlaceholderText = "Search",
+                Size = UDim2.fromOffset(150, SearchbarHeight),
+                TextScaled = true,
+                Visible = not (WindowInfo.DisableSearch or false),
+                Parent = RightWrapper,
+            })
+        else
+            SearchBox = New("TextBox", {
+                BackgroundColor3 = "MainColor",
+                PlaceholderText = "Search",
+                Size = WindowInfo.SearchbarSize,
+                TextScaled = true,
+                Visible = not (WindowInfo.DisableSearch or false),
+                Parent = RightWrapper,
+            })
+        end
         table.insert(
             Library.Corners,
             New("UICorner", {
@@ -12061,10 +12100,10 @@ function Library:CreateWindow(WindowInfo)
             })
         )
         New("UIPadding", {
-            PaddingBottom = UDim.new(0, 8),
-            PaddingLeft = UDim.new(0, 8),
-            PaddingRight = UDim.new(0, 8),
-            PaddingTop = UDim.new(0, 8),
+            PaddingBottom = UDim.new(0, 6),
+            PaddingLeft = UDim.new(0, 6),
+            PaddingRight = UDim.new(0, 6),
+            PaddingTop = UDim.new(0, 6),
             Parent = SearchBox,
         })
         local SearchBoxStroke = New("UIStroke", {
@@ -12097,16 +12136,82 @@ function Library:CreateWindow(WindowInfo)
             })
         end
 
-        if MoveIcon then
-            Library:CreateIcon(MoveIcon, {
-                AnchorPoint = Vector2.new(1, 0.5),
-                ImageColor3 = "OutlineColor",
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.fromOffset(28, 28),
-                SizeConstraint = Enum.SizeConstraint.RelativeYY,
-                Parent = TopBar,
+        --// The title needs the final search box / close button sizes \\--
+        RefreshWindowTitleSize()
+
+        --// Tab Info Bar: sits directly under the title bar, above the tab column.
+        --// Shows the active tab name (bold) and description (small) on a single row inside a box \\--
+        CurrentTabInfo = New("Frame", {
+            AnchorPoint = Vector2.new(1, 0),
+            BackgroundColor3 = "MainColor",
+            Position = UDim2.new(1, -8, 0, TitleBarHeight + 6),
+            Size = UDim2.new(1, -InitialLeftWidth - 16, 0, TabInfoHeight),
+            Visible = false,
+            Parent = MainFrame,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                Parent = CurrentTabInfo,
             })
-        end
+        )
+        New("UIStroke", {
+            Color = "OutlineColor",
+            Parent = CurrentTabInfo,
+        })
+
+        New("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            HorizontalAlignment = Enum.HorizontalAlignment.Left,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            Padding = UDim.new(0, 6),
+            Parent = CurrentTabInfo,
+        })
+        New("UIPadding", {
+            PaddingLeft = UDim.new(0, 10),
+            PaddingRight = UDim.new(0, 10),
+            Parent = CurrentTabInfo,
+        })
+
+        CurrentTabLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            AutomaticSize = Enum.AutomaticSize.X,
+            Size = UDim2.new(0, 0, 1, 0),
+            FontFace = function()
+                return Font.new(Library.Scheme.Font.Family, Enum.FontWeight.Bold, Library.Scheme.Font.Style)
+            end,
+            Text = "",
+            TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = CurrentTabInfo,
+        })
+
+        CurrentTabSeperator = New("TextLabel", {
+            BackgroundTransparency = 1,
+            AutomaticSize = Enum.AutomaticSize.X,
+            Size = UDim2.new(0, 0, 1, 0),
+            Text = "—",
+            TextSize = 14,
+            TextTransparency = 0.5,
+            Visible = false,
+            Parent = CurrentTabInfo,
+        })
+
+        CurrentTabDescription = New("TextLabel", {
+            BackgroundTransparency = 1,
+            Size = UDim2.fromScale(1, 1),
+            Text = "",
+            TextSize = 12,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTransparency = 0.5,
+            Parent = CurrentTabInfo,
+        })
+        New("UIFlexItem", {
+            FlexMode = Enum.UIFlexMode.Grow,
+            Parent = CurrentTabDescription,
+        })
 
         --// Bottom Bar \\--
         local BottomClip = New("Frame", {
@@ -12195,10 +12300,10 @@ function Library:CreateWindow(WindowInfo)
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             BackgroundColor3 = "BackgroundColor",
             CanvasSize = UDim2.fromScale(0, 0),
-            Position = UDim2.fromOffset(0, 49),
+            Position = UDim2.fromOffset(0, SidebarTopOffset),
             ScrollBarImageTransparency = 1,
             ScrollBarThickness = 0,
-            Size = UDim2.new(0, InitialLeftWidth, 1, -70),
+            Size = UDim2.new(0, InitialLeftWidth, 1, -SidebarTopOffset - 21),
             Parent = MainFrame,
         })
         New("UIListLayout", {
@@ -12221,8 +12326,8 @@ function Library:CreateWindow(WindowInfo)
             end,
             ClipsDescendants = true,
             Name = "Container",
-            Position = UDim2.new(1, 0, 0, 49),
-            Size = UDim2.new(1, -InitialLeftWidth - 1, 1, -70),
+            Position = UDim2.new(1, 0, 0, ContentTopOffset),
+            Size = UDim2.new(1, -InitialLeftWidth - 1, 1, -ContentTopOffset - 21),
             Parent = MainFrame,
         })
         New("UIPadding", {
@@ -12468,10 +12573,7 @@ function Library:CreateWindow(WindowInfo)
             IsCompact = Window:GetSidebarWidth() <= WindowInfo.CompactWidthActivation
         end
 
-        WindowTitle.Visible = not IsCompact
-        if not WindowInfo.Icon then
-            WindowIcon.Visible = IsCompact
-        end
+        --// The title bar stays untouched when the sidebar compacts \\--
 
         for _, Button in Library.TabButtons do
             if not Button.Icon then
@@ -12541,10 +12643,10 @@ function Library:CreateWindow(WindowInfo)
 
         DividerLine.Position = UDim2.fromOffset(Width, 0)
 
-        TitleHolder.Size = UDim2.new(0, Width, 1, 0)
-        RightWrapper.Size = UDim2.new(1, -Width - 57 - 1, 1, -16)
-        Tabs.Size = UDim2.new(0, Width, 1, -70)
-        Container.Size = UDim2.new(1, -Width - 1, 1, -70)
+        RightWrapper.Size = UDim2.new(1, -24, 1, -16)
+        CurrentTabInfo.Size = UDim2.new(1, -Width - 16, 0, TabInfoHeight)
+        Tabs.Size = UDim2.new(0, Width, 1, -SidebarTopOffset - 21)
+        Container.Size = UDim2.new(1, -Width - 1, 1, -ContentTopOffset - 21)
 
         if WindowInfo.EnableCompacting then
             ApplyCompact()
@@ -12565,19 +12667,13 @@ function Library:CreateWindow(WindowInfo)
 
     function Window:ShowTabInfo(Name, Description)
         CurrentTabLabel.Text = Name
-        CurrentTabDescription.Text = Description
-
-        if IsDefaultSearchbarSize then
-            SearchBox.Size = UDim2.fromScale(0.5, 1)
-        end
+        CurrentTabDescription.Text = Description or ""
+        CurrentTabSeperator.Visible = (Description and Description ~= "") == true
         CurrentTabInfo.Visible = true
     end
 
     function Window:HideTabInfo()
         CurrentTabInfo.Visible = false
-        if IsDefaultSearchbarSize then
-            SearchBox.Size = UDim2.fromScale(1, 1)
-        end
     end
 
     function Window:AddTab(...)
@@ -13931,9 +14027,7 @@ function Library:CreateWindow(WindowInfo)
                 TweenIcon(TabIcon, { ImageTransparency = 0 })
             end
 
-            if Description then
-                Window:ShowTabInfo(Name, Description)
-            end
+            Window:ShowTabInfo(Name, Description)
 
             Library:PlayTabAnimation(Tab, true)
             Tab:RefreshSides()
@@ -14396,9 +14490,7 @@ function Library:CreateWindow(WindowInfo)
 
             Library:PlayTabAnimation(Tab, true)
 
-            if Description then
-                Window:ShowTabInfo(Name, Description)
-            end
+            Window:ShowTabInfo(Name, Description)
 
             Tab:RefreshSides()
 
@@ -14678,9 +14770,7 @@ function Library:CreateWindow(WindowInfo)
 
             Library:PlayTabAnimation(Tab, true)
 
-            if Description then
-                Window:ShowTabInfo(Name, Description)
-            end
+            Window:ShowTabInfo(Name, Description)
 
             Library.ActiveTab = Tab
 
