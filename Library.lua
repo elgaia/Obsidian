@@ -1,3 +1,5 @@
+-- [elgaia fork] (ported from upstream Obsidian, deividcomsono/Obsidian)
+
 local cloneref = (cloneref or clonereference or function(instance: any)
     return instance
 end)
@@ -1366,7 +1368,8 @@ function Library:UpdateSearch(SearchText)
 
     local TabsToSearch = {}
     for _, Tab in Library.Tabs do
-        if typeof(Tab) == "table" and not Tab.IsKeyTab and not Tab.IsCustomTab then
+        --// SubTabs hosts own no elements themselves; their subtabs are searched instead \--
+        if typeof(Tab) == "table" and not Tab.IsKeyTab and not Tab.IsCustomTab and not Tab.HasSubTabs then
             table.insert(TabsToSearch, Tab)
         end
     end
@@ -1393,6 +1396,8 @@ function Library:UpdateSearch(SearchText)
     local BestScore = -1
     local ActiveScore = -1
     local ActiveHasVisible = false
+    --// When a SubTabs host is open, the page the user actually sees is its active subtab \--
+    local CurrentTab = Library.ActiveTab and (Library.ActiveTab.ActiveSubTab or Library.ActiveTab)
 
     for _, Tab in TabsToSearch do
         local HasVisible, Score = ApplySearchToTab(Tab, Search)
@@ -1400,7 +1405,7 @@ function Library:UpdateSearch(SearchText)
             continue
         end
 
-        if Tab == Library.ActiveTab then
+        if Tab == CurrentTab then
             ActiveHasVisible = true
             ActiveScore = Score
         end
@@ -1428,7 +1433,8 @@ function Library:UpdateSearch(SearchText)
                 return
             end
 
-            if Library.ActiveTab ~= BestTab then
+            local Current = Library.ActiveTab and (Library.ActiveTab.ActiveSubTab or Library.ActiveTab)
+            if Current ~= BestTab then
                 BestTab:Show()
             elseif Library.ActiveTab then
                 Library.ActiveTab:RefreshSides()
@@ -2599,7 +2605,7 @@ end
 local TransparencyCache = {}
 local ActiveTabTweens = setmetatable({}, { __mode = "k" })
 
-function Library:PlayTabAnimation(Tab, Showing: boolean, OnComplete: (() -> ())?)
+function Library:PlayTabAnimation(Tab, Showing: boolean, OnComplete: (() -> ())?, PreviousTab: any?)
     if type(Tab) ~= "table" or not Tab.Container then
         if OnComplete then
             OnComplete()
@@ -2640,10 +2646,14 @@ function Library:PlayTabAnimation(Tab, Showing: boolean, OnComplete: (() -> ())?
             Bottom = UDim2.fromOffset(0, Offset),
         }
 
-        if SwipeFrom == "auto" and Library.PreviousTab then
+        PreviousTab = PreviousTab or Library.PreviousTab
+        if SwipeFrom == "auto" and PreviousTab then
             local CurrentOrder = Tab.Button.LayoutOrder
-            local PreviousOrder = Library.PreviousTab.Button.LayoutOrder
-            if CurrentOrder and PreviousOrder then -- this may be unnecessary but oh well
+            local PreviousOrder = PreviousTab.Button.LayoutOrder
+            --// SubTabs sit in one horizontal row, so they slide in from the sides \--
+            if CurrentOrder and PreviousOrder and Tab.IsSubTab then
+                StartPosition = CurrentOrder > PreviousOrder and StartingPositions.Right or StartingPositions.Left
+            elseif CurrentOrder and PreviousOrder then -- this may be unnecessary but oh well
                 StartPosition = CurrentOrder > PreviousOrder and StartingPositions.Top or StartingPositions.Bottom -- bigger order means its under the current button
             else
                 StartPosition = StartingPositions.Bottom
@@ -12575,12 +12585,15 @@ function Library:CreateWindow(WindowInfo)
         end
     end
 
-    function Window:AddTab(...)
+    --// [elgaia] CreateTab builds both sidebar tabs and, when ParentTab is passed,
+    --// the pages created by Tab:AddSubTab \--
+    local function CreateTab(ParentTab, ...)
         local Name = nil
         local Icon = nil
         local Description = nil
         local Tooltip = nil
         local Order = nil
+        local HasSubTabs = false
 
         if select("#", ...) == 1 and typeof(...) == "table" then
             local Info = select(1, ...)
@@ -12589,6 +12602,7 @@ function Library:CreateWindow(WindowInfo)
             Description = Info.Description
             Tooltip = Info.Tooltip
             Order = Info.Order
+            HasSubTabs = Info.SubTabs == true and ParentTab == nil
         else
             Name = select(1, ...)
             Icon = select(2, ...)
@@ -12597,25 +12611,92 @@ function Library:CreateWindow(WindowInfo)
         end
 
         if not tonumber(Order) then
-            Order = #Tabs:GetChildren()
+            Order = if ParentTab then ParentTab.SubTabCount + 1 else #Tabs:GetChildren()
         end
+
+        --// SubTabs are stored as "Host/Page" so they never collide with a main tab name \--
+        local TabKey = if ParentTab then ParentTab.Name .. "/" .. Name else Name
 
         local TabButton: TextButton
         local TabHighlight: Frame
         local TabIndicator
         local TabLabel
         local TabIcon
+        local TabStroke
 
         local TabContainer
         local TabLeft
         local TabRight
+
+        local SubTabBar
+        local SubTabHolder
 
         Icon = Library:GetCustomIcon(Icon)
         local HighlightInsetX = TabButtonsStyle.HighlightInsetX or 6
         local HighlightInsetY = TabButtonsStyle.HighlightInsetY or 5
         local HighlightCornerRadius = TabButtonsStyle.HighlightCornerRadius or 6
         local IndicatorOffset = TabButtonsStyle.IndicatorOffset or 2
-        do
+        if ParentTab then
+            --// SubTab pill: small rounded button inside the parent's horizontal subtab bar \--
+            TabButton = New("TextButton", {
+                AutomaticSize = Enum.AutomaticSize.X,
+                BackgroundColor3 = "MainColor",
+                LayoutOrder = Order,
+                Size = UDim2.fromScale(0, 1),
+                Text = "",
+                Parent = ParentTab.SubTabBar,
+            })
+            table.insert(
+                Library.Corners,
+                New("UICorner", {
+                    CornerRadius = UDim.new(0, Library.CornerRadius / 2),
+                    Parent = TabButton,
+                })
+            )
+            TabStroke = New("UIStroke", {
+                Color = "OutlineColor",
+                Parent = TabButton,
+            })
+            Library:AddToRegistry(TabStroke, {
+                Color = function()
+                    return if ParentTab.ActiveSubTab and ParentTab.ActiveSubTab.Button == TabButton then Library.Scheme.AccentColor else Library.Scheme.OutlineColor
+                end,
+            })
+            New("UIPadding", {
+                PaddingLeft = UDim.new(0, 8),
+                PaddingRight = UDim.new(0, 8),
+                Parent = TabButton,
+            })
+            New("UIListLayout", {
+                FillDirection = Enum.FillDirection.Horizontal,
+                HorizontalAlignment = Enum.HorizontalAlignment.Center,
+                Padding = UDim.new(0, 6),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                VerticalAlignment = Enum.VerticalAlignment.Center,
+                Parent = TabButton,
+            })
+
+            if Icon then
+                TabIcon = Library:CreateIcon(Icon, {
+                    ImageColor3 = Icon.Custom and "WhiteColor" or "AccentColor",
+                    ImageTransparency = 0.5,
+                    LayoutOrder = 1,
+                    Size = UDim2.fromOffset(16, 16),
+                    Parent = TabButton,
+                })
+            end
+
+            TabLabel = New("TextLabel", {
+                AutomaticSize = Enum.AutomaticSize.X,
+                BackgroundTransparency = 1,
+                LayoutOrder = 2,
+                Size = UDim2.fromOffset(0, 16),
+                Text = Name,
+                TextSize = 14,
+                TextTransparency = 0.5,
+                Parent = TabButton,
+            })
+        else
             TabButton = New("TextButton", {
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, 0, 0, 40),
@@ -12694,6 +12775,7 @@ function Library:CreateWindow(WindowInfo)
                 Padding = ButtonPadding,
                 Icon = TabIcon,
             })
+        end
 
             --// Tab Container \\--
             TabContainer = New("Frame", {
@@ -12701,9 +12783,48 @@ function Library:CreateWindow(WindowInfo)
                 Position = UDim2.fromScale(0, 0),
                 Size = UDim2.fromScale(1, 1),
                 Visible = false,
-                Parent = Container,
+                Parent = if ParentTab then ParentTab.SubTabHolder else Container,
             })
 
+        if HasSubTabs then
+            --// Horizontal subtab bar, divider line, and the page holder below it \--
+            SubTabBar = New("ScrollingFrame", {
+                AutomaticCanvasSize = Enum.AutomaticSize.X,
+                BackgroundTransparency = 1,
+                CanvasSize = UDim2.fromScale(0, 0),
+                Position = UDim2.fromOffset(2, 5),
+                ScrollBarThickness = 0,
+                ScrollingDirection = Enum.ScrollingDirection.X,
+                Size = UDim2.new(1, -4, 0, 30),
+                Parent = TabContainer,
+            })
+            New("UIListLayout", {
+                FillDirection = Enum.FillDirection.Horizontal,
+                Padding = UDim.new(0, 8),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = SubTabBar,
+            })
+            New("UIPadding", {
+                PaddingBottom = UDim.new(0, 3),
+                PaddingLeft = UDim.new(0, 1),
+                PaddingRight = UDim.new(0, 1),
+                PaddingTop = UDim.new(0, 3),
+                Parent = SubTabBar,
+            })
+
+            Library:MakeLine(TabContainer, {
+                Position = UDim2.fromOffset(-6, 40),
+                Size = UDim2.new(1, 12, 0, 1),
+            })
+
+            SubTabHolder = New("Frame", {
+                BackgroundTransparency = 1,
+                ClipsDescendants = true,
+                Position = UDim2.fromOffset(0, 41),
+                Size = UDim2.new(1, 0, 1, -41),
+                Parent = TabContainer,
+            })
+        else
             TabLeft = New("ScrollingFrame", {
                 AutomaticCanvasSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
@@ -12785,6 +12906,8 @@ function Library:CreateWindow(WindowInfo)
             Destroyed = false,
 
             Window = Window,
+            ParentTab = ParentTab,
+            IsSubTab = ParentTab ~= nil,
             Button = TabButton,
             Container = TabContainer,
             Sides = {
@@ -12802,6 +12925,15 @@ function Library:CreateWindow(WindowInfo)
             Groupboxes = {},
             Tabboxes = {},
             DependencyGroupboxes = {},
+
+            --// Sub Tabs \\
+            HasSubTabs = HasSubTabs,
+            SubTabBar = SubTabBar,
+            SubTabHolder = SubTabHolder,
+            SubTabs = {},
+            SubTabCount = 0,
+            ActiveSubTab = nil,
+            PreviousSubTab = nil,
         }
 
         --// Warning Box \\--
@@ -12918,6 +13050,10 @@ function Library:CreateWindow(WindowInfo)
 
         --// Tab Handlers \\--
         function Tab:UpdateWarningBox(Info)
+            if HasSubTabs then
+                error(string.format("Tab '%s' uses SubTabs, update the warning box of a subtab instead", Name))
+            end
+
             if typeof(Info.IsNormal) == "boolean" then
                 Tab.WarningBox.IsNormal = Info.IsNormal
             end
@@ -12947,6 +13083,15 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:RefreshSides()
+            --// A SubTabs host has no sides of its own; forward to the visible page \--
+            if HasSubTabs then
+                if Tab.ActiveSubTab then
+                    Tab.ActiveSubTab:RefreshSides()
+                end
+
+                return
+            end
+
             local Offset = WarningBoxHolder.Visible and WarningBox.Size.Y.Offset + 8 or 0
             for _, Side in Tab.Sides do
                 Side.Position = UDim2.new(Side.Position.X.Scale, 0, 0, Offset)
@@ -13382,7 +13527,13 @@ function Library:CreateWindow(WindowInfo)
             return Tabbox
         end
 
-        Tab.AddTabbox = AddTabbox
+        Tab.AddTabbox = function(self, Info)
+            if HasSubTabs then
+                error(string.format("Tab '%s' uses SubTabs, add tabboxes to a subtab instead", Name))
+            end
+
+            return AddTabbox(self, Info)
+        end
 
         --// Deprecated - Use Tab:AddTabbox instead.
         function Tab:AddLeftTabbox(Name)
@@ -13395,6 +13546,10 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:AddGroupbox(Info)
+            if HasSubTabs then
+                error(string.format("Tab '%s' uses SubTabs, add groupboxes to a subtab instead", Name))
+            end
+
             Info = Library:Validate(Info, Templates.Groupbox)
 
             if typeof(Info.Side) == "string" then
@@ -13833,8 +13988,50 @@ function Library:CreateWindow(WindowInfo)
             return Tab:AddGroupbox({ Side = 2, Name = Name, IconName = IconName, Visible = Visible, Collapsed = Collapsed, DisableCollapsing = DisableCollapsing })
         end
 
+        local function IsActive()
+            --// SubTabs are active when their host shows them, not when the window does \--
+            if ParentTab then
+                return ParentTab.ActiveSubTab == Tab
+            end
+
+            return Library.ActiveTab == Tab
+        end
+
+        function Tab:UpdateTabInfo()
+            --// Hosts show "Host / Page" in the tab info strip while a subtab is open \--
+            local SubTab = Tab.ActiveSubTab
+            if SubTab then
+                local Title = string.format('<font transparency="0.5">%s /</font> <b>%s</b>', Name, SubTab.Name)
+                Window:ShowTabInfo(Title, SubTab.Description or Description)
+            elseif Description then
+                Window:ShowTabInfo(Name, Description)
+            else
+                Window:HideTabInfo()
+            end
+        end
+
+        --// Pill buttons light their stroke; sidebar buttons keep the fork highlight \--
+        local function SetButtonActive(Active: boolean)
+            if TabStroke then
+                local StrokeTween = TweenService:Create(TabStroke, Library.TweenInfo, {
+                    Color = Active and Library.Scheme.AccentColor or Library.Scheme.OutlineColor,
+                })
+
+                local Connection; Connection = StrokeTween.Completed:Connect(function(PlaybackState)
+                    Connection:Disconnect()
+                    if PlaybackState ~= Enum.PlaybackState.Completed or not Library.Registry[TabStroke] then
+                        return
+                    end
+
+                    TabStroke.Color = Library.Registry[TabStroke].Color()
+                end)
+
+                StrokeTween:Play()
+            end
+        end
+
         function Tab:Hover(Hovering)
-            if Library.ActiveTab == Tab then
+            if IsActive() then
                 return
             end
 
@@ -13846,7 +14043,55 @@ function Library:CreateWindow(WindowInfo)
             end
         end
 
-        function Tab:Show()
+        function Tab:Show(KeepParent: boolean?)
+            if ParentTab then
+                --// SubTab showing: swap the page inside the host \--
+                if ParentTab.ActiveSubTab == Tab then
+                    if not KeepParent and Library.ActiveTab ~= ParentTab then
+                        ParentTab:Show()
+                    end
+
+                    return
+                end
+
+                local ParentActive = Library.ActiveTab == ParentTab
+                if ParentTab.ActiveSubTab then
+                    ParentTab.ActiveSubTab:Hide()
+                end
+
+                ParentTab.ActiveSubTab = Tab
+                ParentTab.Sides = Tab.Sides
+                SetButtonActive(true)
+
+                TweenService:Create(TabLabel, Library.TweenInfo, {
+                    TextTransparency = 0,
+                }):Play()
+                if TabIcon then
+                    TweenIcon(TabIcon, { ImageTransparency = 0 })
+                end
+
+                if ParentActive then
+                    Library:PlayTabAnimation(Tab, true, nil, ParentTab.PreviousSubTab)
+                    Tab:RefreshSides()
+                    ParentTab:UpdateTabInfo()
+
+                    if Library.Searching then
+                        Library:UpdateSearch(Library.SearchText)
+                    end
+                else
+                    --// Host not on screen: park the page rendered so it is ready \--
+                    TabContainer.Position = UDim2.fromScale(0, 0)
+                    TabContainer.Visible = true
+                    Tab:RefreshSides()
+
+                    if not KeepParent then
+                        ParentTab:Show()
+                    end
+                end
+
+                return
+            end
+
             if Library.ActiveTab == Tab then
                 return
             end
@@ -13870,9 +14115,7 @@ function Library:CreateWindow(WindowInfo)
                 TweenIcon(TabIcon, { ImageTransparency = 0 })
             end
 
-            if Description then
-                Window:ShowTabInfo(Name, Description)
-            end
+            Tab:UpdateTabInfo()
 
             Library:PlayTabAnimation(Tab, true)
             Tab:RefreshSides()
@@ -13885,6 +14128,27 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:Hide()
+            if ParentTab then
+                SetButtonActive(false)
+
+                TweenService:Create(TabLabel, Library.TweenInfo, {
+                    TextTransparency = 0.5,
+                }):Play()
+                if TabIcon then
+                    TweenIcon(TabIcon, { ImageTransparency = 0.5 })
+                end
+
+                Library:PlayTabAnimation(Tab, false)
+
+                ParentTab.PreviousSubTab = Tab
+                if ParentTab.ActiveSubTab == Tab then
+                    ParentTab.ActiveSubTab = nil
+                    ParentTab.Sides = {}
+                end
+
+                return
+            end
+
             TweenService:Create(TabHighlight, Library.TweenInfo, {
                 BackgroundTransparency = 1,
             }):Play()
@@ -13913,9 +14177,38 @@ function Library:CreateWindow(WindowInfo)
         function Tab:SetVisible(Visible: boolean)
             TabButton.Visible = Visible
 
-            if not Visible and Library.ActiveTab == Tab then
-                Tab:Hide()
+            if Visible or not IsActive() then
+                return
             end
+
+            Tab:Hide()
+
+            --// Hiding the active subtab falls back to its first visible sibling \--
+            if ParentTab then
+                for _, SubTab in ParentTab.SubTabs do
+                    if SubTab ~= Tab and SubTab.Button.Visible then
+                        SubTab:Show()
+                        break
+                    end
+                end
+            end
+        end
+
+        --// SubTabs: add a page under this tab (needs AddTab({ SubTabs = true })) \--
+        function Tab:AddSubTab(...)
+            if not HasSubTabs then
+                error(string.format("Tab '%s' was not created with SubTabs = true", Name))
+            end
+
+            local SubTab = CreateTab(Tab, ...)
+            Tab.SubTabCount += 1
+            table.insert(Tab.SubTabs, SubTab)
+
+            if not Tab.ActiveSubTab then
+                SubTab:Show(true)
+            end
+
+            return SubTab
         end
 
         function Tab:SetOrder(NewOrder: number)
@@ -13970,6 +14263,36 @@ function Library:CreateWindow(WindowInfo)
                 end
             end
 
+            --// Tear down the pages of a SubTabs host \--
+            for Index = #Tab.SubTabs, 1, -1 do
+                local SubTab = Tab.SubTabs[Index]
+                if SubTab and not SubTab.Destroyed then
+                    SubTab:Destroy()
+                end
+            end
+            table.clear(Tab.SubTabs)
+
+            if ParentTab then
+                local SubIndex = table.find(ParentTab.SubTabs, Tab)
+                if SubIndex then
+                    table.remove(ParentTab.SubTabs, SubIndex)
+                end
+
+                if ParentTab.ActiveSubTab == Tab then
+                    ParentTab.ActiveSubTab = nil
+                    ParentTab.Sides = {}
+
+                    local NextSubTab = ParentTab.SubTabs[1]
+                    if NextSubTab then
+                        NextSubTab:Show(true)
+                    end
+
+                    if Library.ActiveTab == ParentTab then
+                        ParentTab:UpdateTabInfo()
+                    end
+                end
+            end
+
             if TabContainer then
                 TabContainer:Destroy()
             end
@@ -13993,7 +14316,8 @@ function Library:CreateWindow(WindowInfo)
             Tab.TooltipTable = Library:AddTooltip(Tooltip, nil, TabButton)
         end
 
-        if not Library.ActiveTab then
+        --// Only main tabs auto-show; pages wait for their host \--
+        if not ParentTab and not Library.ActiveTab then
             Tab:Show()
         end
 
@@ -14003,11 +14327,17 @@ function Library:CreateWindow(WindowInfo)
         TabButton.MouseLeave:Connect(function()
             Tab:Hover(false)
         end)
-        TabButton.MouseButton1Click:Connect(Tab.Show)
+        TabButton.MouseButton1Click:Connect(function()
+            Tab:Show()
+        end)
 
-        Library.Tabs[Name] = Tab
+        Library.Tabs[TabKey] = Tab
 
         return Tab
+    end
+
+    function Window:AddTab(...)
+        return CreateTab(nil, ...)
     end
 
     function Window:AddKeyTab(...)
